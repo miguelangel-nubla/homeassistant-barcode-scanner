@@ -28,6 +28,7 @@ type fakeMessage struct {
 	Topic   string
 	Payload string
 	Retain  bool
+	Once    bool
 }
 
 func newFakePublisher() *fakePublisher {
@@ -40,7 +41,17 @@ func (f *fakePublisher) Publish(topic, payload string, retain bool) error {
 	if !f.connected {
 		return fmt.Errorf("not connected")
 	}
-	f.messages = append(f.messages, fakeMessage{topic, payload, retain})
+	f.messages = append(f.messages, fakeMessage{Topic: topic, Payload: payload, Retain: retain})
+	return nil
+}
+
+func (f *fakePublisher) PublishOnce(topic, payload string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.connected {
+		return fmt.Errorf("not connected")
+	}
+	f.messages = append(f.messages, fakeMessage{Topic: topic, Payload: payload, Once: true})
 	return nil
 }
 

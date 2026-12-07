@@ -16,12 +16,16 @@ import (
 const (
 	StatusOffline = "offline"
 	StatusUnknown = "unknown"
+
+	entityCategoryDiagnostic = "diagnostic"
 )
 
 // MQTTPublisher is the part of the MQTT client the integration depends on.
 // *mqtt.Client satisfies it; tests use a fake.
 type MQTTPublisher interface {
 	Publish(topic, payload string, retain bool) error
+	// PublishOnce delivers a message now or never: not retained, not resent.
+	PublishOnce(topic, payload string) error
 	IsConnected() bool
 	SetOnConnectCallback(func())
 	SetOnDisconnectCallback(func())
@@ -42,7 +46,8 @@ type AvailabilityConfig struct {
 
 type SensorConfig struct {
 	Name              string               `json:"name"`
-	ObjectID          string               `json:"object_id,omitempty"`
+	ObjectID          string               `json:"object_id,omitempty"` // Home Assistant before 2026.4
+	DefaultEntityID   string               `json:"default_entity_id,omitempty"`
 	UniqueID          string               `json:"unique_id"`
 	TildeTopic        string               `json:"~,omitempty"`
 	StateTopic        string               `json:"state_topic"`
@@ -319,6 +324,12 @@ func (integration *Integration) SetScannerDeviceInfo(scannerID string, deviceInf
 		if err := integration.publishScannerDiscoveryConfig(scannerID); err != nil {
 			integration.logger.Errorf("Failed to publish discovery config for scanner %s: %v", scannerID, err)
 		}
+		if err := integration.publishScanEventDiscoveryConfig(scannerID); err != nil {
+			integration.logger.Errorf("Failed to publish scan event discovery config for scanner %s: %v", scannerID, err)
+		}
+		if err := integration.publishConnectedDiscoveryConfig(scannerID); err != nil {
+			integration.logger.Errorf("Failed to publish connected discovery config for scanner %s: %v", scannerID, err)
+		}
 		if err := integration.publishScannerHealthDiscoveryConfig(scannerID); err != nil {
 			integration.logger.Errorf("Failed to publish health discovery config for scanner %s: %v", scannerID, err)
 		}
@@ -360,14 +371,7 @@ func (integration *Integration) SetScannerConnected(scannerID string, connected 
 		return err
 	}
 
-	var availabilityStatus string
-	if connected {
-		availabilityStatus = "online"
-	} else {
-		availabilityStatus = "offline"
-	}
-
-	if err := integration.publishScannerAvailability(scannerID, availabilityStatus); err != nil {
+	if err := integration.publishScannerConnection(scannerID); err != nil {
 		return err
 	}
 
@@ -396,6 +400,10 @@ func (integration *Integration) PublishBarcode(scannerID, barcode string) error 
 	scanner.Health.LastSeen = now
 	scanner.Health.LastScanTime = &now
 	scanner.Health.TotalScans++
+
+	if err := integration.publishScanEvent(scannerID, barcode); err != nil {
+		return err
+	}
 
 	// Only publish state on barcode scan to prevent duplicate Home Assistant state change events.
 	// Attributes are published once during scanner initialization, not on every scan.
@@ -479,8 +487,22 @@ func (integration *Integration) handleConnect() {
 		if err := integration.publishScannerDiscoveryConfig(scannerID); err != nil {
 			integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish discovery config")
 		}
+		if err := integration.publishScanEventDiscoveryConfig(scannerID); err != nil {
+			integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish scan event discovery config")
+		}
+		if err := integration.publishConnectedDiscoveryConfig(scannerID); err != nil {
+			integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish connected discovery config")
+		}
 		if err := integration.publishScannerHealthDiscoveryConfig(scannerID); err != nil {
 			integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish health discovery config")
+		}
+	}
+
+	// Scanners may have been plugged or unplugged while MQTT was down, or while
+	// this program was not running: replace whatever the broker has retained.
+	for scannerID := range integration.scannerConfigs {
+		if err := integration.publishScannerConnection(scannerID); err != nil {
+			integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish scanner connection")
 		}
 	}
 
@@ -510,7 +532,8 @@ func (integration *Integration) publishScannerDiscoveryConfig(scannerID string) 
 
 	sensorConfig := SensorConfig{
 		Name:            sensorName,
-		ObjectID:        fmt.Sprintf("%s_%s", integration.config.InstanceID, scannerID),
+		ObjectID:        integration.generateObjectID(scannerID),
+		DefaultEntityID: "sensor." + integration.generateObjectID(scannerID),
 		UniqueID:        fmt.Sprintf("%s-scanner-%s", bridgeID, scannerID),
 		TildeTopic:      baseTopic,
 		StateTopic:      "~/state",
@@ -549,7 +572,8 @@ func (integration *Integration) publishScannerHealthDiscoveryConfig(scannerID st
 
 	sensorConfig := SensorConfig{
 		Name:            healthName,
-		ObjectID:        fmt.Sprintf("%s_%s_health", integration.config.InstanceID, scannerID),
+		ObjectID:        integration.generateObjectID(scannerID) + "_health",
+		DefaultEntityID: "sensor." + integration.generateObjectID(scannerID) + "_health",
 		UniqueID:        fmt.Sprintf("%s-scanner-%s-health", bridgeID, scannerID),
 		TildeTopic:      baseTopic,
 		StateTopic:      "~/state",
@@ -562,7 +586,7 @@ func (integration *Integration) publishScannerHealthDiscoveryConfig(scannerID st
 		Device:         scanner.DeviceInfo,
 		Icon:           "mdi:heart-pulse",
 		ForceUpdate:    false,
-		EntityCategory: "diagnostic",
+		EntityCategory: entityCategoryDiagnostic,
 	}
 
 	configJSON, err := json.Marshal(sensorConfig)
@@ -673,7 +697,7 @@ func (integration *Integration) publishBridgeEntityDiscoveryConfig(entityType, n
 		Device:         integration.bridgeDeviceInfo,
 		Icon:           icon,
 		ForceUpdate:    false,
-		EntityCategory: "diagnostic",
+		EntityCategory: entityCategoryDiagnostic,
 	}
 
 	configJSON, err := json.Marshal(sensorConfig)

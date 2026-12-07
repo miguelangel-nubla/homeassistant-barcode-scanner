@@ -146,12 +146,24 @@ func (c *Client) Disconnect() {
 	c.setConnected(false)
 }
 
+// Publish sends a message with the configured QoS. With QoS 1 or 2 a message
+// in flight when the connection drops is resent after reconnecting.
 func (c *Client) Publish(topic, payload string, retain bool) error {
+	return c.publish(topic, payload, c.config.GetQoS(), retain)
+}
+
+// PublishOnce sends a message with QoS 0 and without retain, so it is never
+// delivered twice nor resent after reconnecting.
+func (c *Client) PublishOnce(topic, payload string) error {
+	return c.publish(topic, payload, 0, false)
+}
+
+func (c *Client) publish(topic, payload string, qos byte, retain bool) error {
 	if !c.IsConnected() {
 		return fmt.Errorf("MQTT client is not connected")
 	}
 
-	token := c.client.Publish(topic, c.config.GetQoS(), retain, payload)
+	token := c.client.Publish(topic, qos, retain, payload)
 	token.Wait()
 	if err := token.Error(); err != nil {
 		c.logger.WithFields(map[string]any{

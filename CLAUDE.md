@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-This is a Home Assistant barcode scanner integration that bridges USB HID barcode scanners to Home Assistant via MQTT. The application runs as a standalone service, automatically discovers and manages multiple barcode scanners, and publishes scanned barcodes to Home Assistant through MQTT discovery.
+This is a Home Assistant barcode scanner integration that bridges USB HID barcode scanners to Home Assistant via MQTT. The application runs as a standalone service, automatically discovers and manages multiple barcode scanners, and publishes every scan to Home Assistant as an MQTT event entity (the older sensor with the last barcode is deprecated).
 
 ## Development Commands
 
@@ -93,7 +93,7 @@ The application uses a `ServiceManager` pattern that coordinates multiple indepe
 1. Scanner Manager detects barcode scan from USB HID device
 2. Event is published through internal event system
 3. Home Assistant Integration receives event and publishes to MQTT
-4. Home Assistant automatically discovers and creates sensor entities
+4. Home Assistant fires the scanner's event entity (sent once, QoS 0, never retained)
 
 ### Configuration Structure
 

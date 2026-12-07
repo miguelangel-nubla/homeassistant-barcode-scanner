@@ -1,0 +1,114 @@
+package homeassistant
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/miguelangel-nubla/homeassistant-barcode-scanner/pkg/config"
+)
+
+const (
+	eventStateTopic      = "homeassistant/event/ha-barcode-bridge-testhost-scanner-front_desk/state"
+	eventConfigTopic     = "homeassistant/event/ha-barcode-bridge-testhost-scanner-front_desk/config"
+	connectedStateTopic  = "homeassistant/binary_sensor/ha-barcode-bridge-testhost-scanner-front_desk-connected/state"
+	connectedConfigTopic = "homeassistant/binary_sensor/ha-barcode-bridge-testhost-scanner-front_desk-connected/config"
+)
+
+func TestScanEvent_OneMessagePerScan(t *testing.T) {
+	integration, publisher := newTestIntegration(t)
+	_ = integration.SetScannerConnected("front_desk", true)
+
+	barcodes := []string{"0012345678905", "0012345678905", `https://x.es/?a=1&b="ñ"`}
+	for _, barcode := range barcodes {
+		if err := integration.PublishBarcode("front_desk", barcode); err != nil {
+			t.Fatalf("PublishBarcode() error: %v", err)
+		}
+	}
+	_ = integration.SetScannerConnected("front_desk", false)
+	_ = integration.SetScannerConnected("front_desk", true)
+	integration.handleConnect()
+	_ = integration.Stop()
+
+	payloads := publisher.payloadsFor(eventStateTopic)
+	if len(payloads) != len(barcodes) {
+		t.Fatalf("expected %d scan events and none from reconnects, got %q", len(barcodes), payloads)
+	}
+	for i, payload := range payloads {
+		var got map[string]any
+		if err := json.Unmarshal([]byte(payload), &got); err != nil {
+			t.Fatalf("scan event is not valid JSON: %v", err)
+		}
+		// The barcode must be a JSON string: leading zeros matter.
+		if got["event_type"] != "scan" || got["barcode"] != barcodes[i] {
+			t.Errorf("scan %d: unexpected payload %s", i, payload)
+		}
+	}
+
+	if msg, _ := publisher.lastPayload(eventStateTopic); !msg.Once || msg.Retain {
+		t.Errorf("expected scans to be sent at most once and not retained, got %+v", msg)
+	}
+}
+
+func TestDiscovery_EventAndConnected(t *testing.T) {
+	_, publisher := newTestIntegration(t)
+
+	for topic, want := range map[string]map[string]string{
+		eventConfigTopic:     {"default_entity_id": "event.testhost_front_desk", "state_topic": eventStateTopic},
+		connectedConfigTopic: {"default_entity_id": "binary_sensor.testhost_front_desk_connected", "state_topic": connectedStateTopic},
+		scannerConfigTopic:   {"default_entity_id": "sensor.testhost_front_desk"},
+	} {
+		msg, ok := publisher.lastPayload(topic)
+		if !ok || !msg.Retain {
+			t.Errorf("expected a retained config on %s, got %+v", topic, msg)
+			continue
+		}
+		var got map[string]any
+		if err := json.Unmarshal([]byte(msg.Payload), &got); err != nil {
+			t.Fatalf("%s: invalid JSON: %v", topic, err)
+		}
+		for key, value := range want {
+			if got[key] != value {
+				t.Errorf("%s: expected %s %q, got %v", topic, key, value, got[key])
+			}
+		}
+	}
+}
+
+func TestReconnect_RepublishesConnection(t *testing.T) {
+	integration, publisher := newTestIntegration(t)
+	_ = integration.SetScannerConnected("front_desk", true)
+
+	expect := func(availability, connected string) {
+		t.Helper()
+		if msg, _ := publisher.lastPayload(scannerAvailabilityTopic); msg.Payload != availability || !msg.Retain {
+			t.Errorf("expected retained availability %q, got %+v", availability, msg)
+		}
+		if msg, _ := publisher.lastPayload(connectedStateTopic); msg.Payload != connected || !msg.Retain {
+			t.Errorf("expected retained connected %q, got %+v", connected, msg)
+		}
+	}
+	setMQTT := func(connected bool) {
+		publisher.mu.Lock()
+		publisher.connected = connected
+		publisher.mu.Unlock()
+	}
+	expect("online", "ON")
+
+	// Unplugged while MQTT is down.
+	setMQTT(false)
+	_ = integration.SetScannerConnected("front_desk", false)
+	setMQTT(true)
+	integration.handleConnect()
+	expect("offline", "OFF")
+}
+
+func TestStart_UnseenScannerIsOffline(t *testing.T) {
+	publisher := newFakePublisher()
+	integration := NewIntegration(publisher, testHAConfig(), "1.2.3", testLogger())
+	integration.AddScanner("front_desk", "Front Desk", &config.ScannerConfig{ID: "front_desk"})
+	_ = integration.Start()
+
+	if msg, _ := publisher.lastPayload(scannerAvailabilityTopic); msg.Payload != "offline" {
+		t.Errorf("expected a scanner that is not plugged in to be offline, got %+v", msg)
+	}
+}

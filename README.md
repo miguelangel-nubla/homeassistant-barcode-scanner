@@ -1,13 +1,13 @@
 # Home Assistant Barcode Scanner Bridge
 
-A lightweight Go application that bridges USB HID barcode scanners to Home Assistant via MQTT. Automatically discovers and manages multiple barcode scanners, publishing scanned barcodes as sensor entities in Home Assistant through MQTT discovery.
+A lightweight Go application that bridges USB HID barcode scanners to Home Assistant via MQTT. Automatically discovers and manages multiple barcode scanners, publishing every scan as an event entity in Home Assistant through MQTT discovery.
 
 ## Features
 
 - **Multi-Scanner Support**: Configure and manage multiple barcode scanners simultaneously
 - **USB HID Integration**: Direct USB HID communication with barcode scanners
 - **International Keyboard Support**: Support for different keyboard layouts (US, Spanish, etc.)
-- **Home Assistant Discovery**: Automatic sensor entity creation via MQTT discovery
+- **Home Assistant Discovery**: Automatic entity creation via MQTT discovery
 - **Flexible Configuration**: YAML-based configuration with scanner identification by VID/PID
 - **Automatic Reconnection**: Handles device disconnections and MQTT broker reconnections
 - **Cross-Platform**: Supports Linux, Windows, and macOS
@@ -70,7 +70,7 @@ logging:
 homeassistant-barcode-scanner --config config.yaml
 ```
 
-The scanner will appear as a sensor entity in Home Assistant with the name "Warehouse Scanner".
+Every scan now fires `event.workstation_warehouse_scanner` in Home Assistant.
 
 ## Configuration
 
@@ -226,15 +226,50 @@ sudo udevadm trigger
 
 ### Automatic Discovery
 
-The application automatically creates Home Assistant sensor entities via MQTT discovery:
+The application automatically creates Home Assistant entities via MQTT discovery:
 
-#### Main Scanner Sensors
+#### Scan Events
+
+- **Entity ID**: `event.{instance_id}_{scanner_id}`
+- **Event type**: `scan`
+- **Attributes**: `barcode`, always a string
+
+One event per scan, also when the same code is scanned twice. Scans are sent with MQTT QoS 0 and never retained, whatever `mqtt.qos` says: a scan made while the broker is down is dropped, not delivered late.
+
+```yaml
+automation:
+  - alias: Barcode scanned
+    mode: queued
+    triggers:
+      - trigger: event.received
+        target:
+          entity_id:
+            - event.workstation_warehouse_scanner
+            - event.workstation_checkout_scanner
+        options:
+          event_type: scan
+    actions:
+      - action: notify.persistent_notification
+        data:
+          message: "{{ trigger.entity_id }}: {{ trigger.to_state.attributes.barcode }}"
+```
+
+`event.received` does not fire when the entity comes back from `unavailable`, so no extra conditions are needed.
+
+#### Connected (Diagnostic Category)
+
+- **Entity ID**: `binary_sensor.{instance_id}_{scanner_id}_connected`
+- **State**: whether the scanner is plugged in
+
+#### Main Scanner Sensors (Deprecated)
+
+Use the scan events instead. These sensors, and the health sensors below, will be removed in the next major version.
 
 - **Entity ID**: `sensor.{instance_id}_{scanner_id}`
 - **State**: Last scanned barcode value
 - **Attributes**: Scanner ID, keyboard layout, termination character, device info
 
-#### Health Monitoring Sensors (Diagnostic Category)
+#### Health Monitoring Sensors (Deprecated, Diagnostic Category)
 
 Each scanner automatically gets a health sensor with diagnostic information:
 
@@ -266,34 +301,6 @@ System-wide monitoring sensor:
 - **degraded**: High error rate (>10 errors)
 - **disconnected**: Scanner offline but recently active
 - **stale**: Scanner offline for >5 minutes
-
-### Combining Multiple Scanners
-
-If you need to combine multiple scanners into a single sensor with force updates, you can use a Home Assistant template sensor:
-
-```yaml
-template:
-  - trigger:
-      - platform: state
-        entity_id: sensor.instanceid_5700db
-      - platform: state
-        entity_id: sensor.instanceid_zebra
-    sensor:
-      - name: instanceid_last_scan
-        unique_id: instanceid_last_scan
-        icon: "mdi:barcode-scan"
-        state: >
-          {% set new = trigger.to_state.state %}
-          {% if new not in ['unknown','unavailable',''] %}
-            {{ new }}
-          {% else %}
-            {{ states('sensor.instanceid_last_scan') }}
-          {% endif %}
-        attributes:
-          last_update: "{{ now().isoformat() }}"
-```
-
-Replace `sensor.instanceid_5700db` and `sensor.instanceid_zebra` with your actual scanner entity IDs. This template creates a unified sensor that updates whenever any of the configured scanners detects a barcode.
 
 ## Troubleshooting
 
