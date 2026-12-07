@@ -14,6 +14,13 @@
   },
   "packageRules": [
     {
+      "description": "cosign 3 writes bundles; .goreleaser.yml signs with .sig and .pem files",
+      "matchPackageNames": [
+        "sigstore/cosign"
+      ],
+      "allowedVersions": "<3"
+    },
+    {
       "matchUpdateTypes": [
         "minor",
         "patch"
