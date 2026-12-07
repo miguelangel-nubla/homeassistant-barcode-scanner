@@ -6,7 +6,7 @@ require (
 	github.com/eclipse/paho.mqtt.golang v1.5.2
 	github.com/karalabe/hid v1.0.0
 	github.com/sirupsen/logrus v1.10.2
-	github.com/urfave/cli/v3 v3.8.0
+	github.com/urfave/cli/v3 v3.14.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
