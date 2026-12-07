@@ -3,7 +3,7 @@ module github.com/miguelangel-nubla/homeassistant-barcode-scanner
 go 1.26.0
 
 require (
-	github.com/eclipse/paho.mqtt.golang v1.5.1
+	github.com/eclipse/paho.mqtt.golang v1.5.2
 	github.com/karalabe/hid v1.0.0
 	github.com/sirupsen/logrus v1.9.4
 	github.com/urfave/cli/v3 v3.8.0
