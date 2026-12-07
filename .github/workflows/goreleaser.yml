@@ -49,6 +49,9 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: install cosign
         uses: sigstore/cosign-installer@cad07c2e89fa2edd6e2d7bab4c1aa38e53f76003 # v4.1.1
+        with:
+          # cosign 3 writes bundles; .goreleaser.yml signs with .sig and .pem files
+          cosign-release: v2.6.6
       # - name: install quill
       #   env:
       #     QUILL_VERSION: 0.4.1
