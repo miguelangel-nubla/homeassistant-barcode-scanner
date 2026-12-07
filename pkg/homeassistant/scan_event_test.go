@@ -55,7 +55,6 @@ func TestDiscovery_EventAndConnected(t *testing.T) {
 	for topic, want := range map[string]map[string]string{
 		eventConfigTopic:     {"default_entity_id": "event.testhost_front_desk", "state_topic": eventStateTopic},
 		connectedConfigTopic: {"default_entity_id": "binary_sensor.testhost_front_desk_connected", "state_topic": connectedStateTopic},
-		scannerConfigTopic:   {"default_entity_id": "sensor.testhost_front_desk"},
 	} {
 		msg, ok := publisher.lastPayload(topic)
 		if !ok || !msg.Retain {
@@ -110,5 +109,17 @@ func TestStart_UnseenScannerIsOffline(t *testing.T) {
 
 	if msg, _ := publisher.lastPayload(scannerAvailabilityTopic); msg.Payload != "offline" {
 		t.Errorf("expected a scanner that is not plugged in to be offline, got %+v", msg)
+	}
+}
+
+func TestStart_RemovesLegacySensors(t *testing.T) {
+	integration, publisher := newTestIntegration(t)
+	_ = integration.Start()
+
+	for _, suffix := range []string{"/config", "-health/config", "-health/state", "-health/attributes"} {
+		topic := "homeassistant/sensor/ha-barcode-bridge-testhost-scanner-front_desk" + suffix
+		if msg, ok := publisher.lastPayload(topic); !ok || msg.Payload != "" || !msg.Retain {
+			t.Errorf("expected %s to be cleared, got %+v", topic, msg)
+		}
 	}
 }

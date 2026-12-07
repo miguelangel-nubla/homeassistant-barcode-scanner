@@ -48,6 +48,11 @@ func (integration *Integration) generateObjectID(scannerID string) string {
 	return fmt.Sprintf("%s_%s", integration.config.InstanceID, scannerID)
 }
 
+func (integration *Integration) scannerAvailabilityTopic(scannerID string) string {
+	return fmt.Sprintf("%s/sensor/%s/availability",
+		integration.config.DiscoveryPrefix, integration.generateScannerDeviceID(scannerID))
+}
+
 func (integration *Integration) scanEventTopic(scannerID, suffix string) string {
 	return fmt.Sprintf("%s/event/%s/%s",
 		integration.config.DiscoveryPrefix, integration.generateScannerDeviceID(scannerID), suffix)
@@ -71,7 +76,7 @@ func (integration *Integration) publishScanEventDiscoveryConfig(scannerID string
 		StateTopic:      integration.scanEventTopic(scannerID, "state"),
 		EventTypes:      []string{ScanEventType},
 		Availability: []AvailabilityConfig{
-			{Topic: scanner.Topics.AvailabilityTopic},
+			{Topic: integration.scannerAvailabilityTopic(scannerID)},
 			{Topic: integration.GenerateBridgeAvailabilityTopic()},
 		},
 		AvailabilityMode: "all",
@@ -110,11 +115,10 @@ func (integration *Integration) publishConfig(topic string, discoveryConfig any)
 func (integration *Integration) publishScannerConnection(scannerID string) error {
 	availability, connected := StatusOffline, connectedOff
 	if scanner, exists := integration.scanners[scannerID]; exists && scanner.Connected {
-		availability, connected = "online", connectedOn
+		availability, connected = statusOnline, connectedOn
 	}
 
-	availabilityTopic := integration.generateScannerTopics(scannerID).AvailabilityTopic
-	if err := integration.mqtt.Publish(availabilityTopic, availability, true); err != nil {
+	if err := integration.mqtt.Publish(integration.scannerAvailabilityTopic(scannerID), availability, true); err != nil {
 		return err
 	}
 	return integration.mqtt.Publish(integration.connectedTopic(scannerID, "state"), connected, true)
@@ -128,4 +132,16 @@ func (integration *Integration) publishScanEvent(scannerID, barcode string) erro
 		return fmt.Errorf("failed to marshal scan event: %w", err)
 	}
 	return integration.mqtt.PublishOnce(integration.scanEventTopic(scannerID, "state"), string(payload))
+}
+
+// removeLegacySensors clears what versions before 1.0 retained for the barcode
+// and health sensors, which makes Home Assistant remove them.
+func (integration *Integration) removeLegacySensors(scannerID string) {
+	base := fmt.Sprintf("%s/sensor/%s", integration.config.DiscoveryPrefix, integration.generateScannerDeviceID(scannerID))
+	for _, suffix := range []string{"/config", "-health/config", "-health/state", "-health/attributes"} {
+		if err := integration.mqtt.Publish(base+suffix, "", true); err != nil {
+			integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to remove old sensors")
+			return
+		}
+	}
 }

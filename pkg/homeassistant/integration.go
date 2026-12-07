@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/karalabe/hid"
 	"github.com/sirupsen/logrus"
@@ -15,7 +14,7 @@ import (
 
 const (
 	StatusOffline = "offline"
-	StatusUnknown = "unknown"
+	statusOnline  = "online"
 
 	entityCategoryDiagnostic = "diagnostic"
 
@@ -50,8 +49,6 @@ type AvailabilityConfig struct {
 
 type SensorConfig struct {
 	Name              string               `json:"name"`
-	ObjectID          string               `json:"object_id,omitempty"` // Home Assistant before 2026.4
-	DefaultEntityID   string               `json:"default_entity_id,omitempty"`
 	UniqueID          string               `json:"unique_id"`
 	TildeTopic        string               `json:"~,omitempty"`
 	StateTopic        string               `json:"state_topic"`
@@ -73,8 +70,7 @@ type Integration struct {
 	bridgeDeviceInfo *DeviceInfo
 	bridgeEntities   *BridgeEntityManager
 
-	// mu guards scanners and scannerConfigs, including the Health metrics
-	// inside each ScannerDevice. Callbacks arrive concurrently from
+	// mu guards scanners and scannerConfigs. Callbacks arrive concurrently from
 	// per-scanner goroutines and from the MQTT client's goroutines, so every
 	// exported method takes the lock; internal helpers assume it is held.
 	mu             sync.Mutex
@@ -82,31 +78,17 @@ type Integration struct {
 	scannerConfigs map[string]*config.ScannerConfig
 }
 
-type ScannerHealthMetrics struct {
-	LastSeen       time.Time
-	ConnectedAt    *time.Time
-	DisconnectedAt *time.Time
-	ReconnectCount int
-	ErrorCount     int
-	TotalScans     int
-	LastScanTime   *time.Time
-}
-
 type ScannerDevice struct {
-	ID           string
-	Name         string
-	Connected    bool
-	DeviceInfo   *DeviceInfo
-	Topics       *ScannerTopics
-	HealthTopics *ScannerTopics
-	Health       *ScannerHealthMetrics
+	ID         string
+	Name       string
+	Connected  bool
+	DeviceInfo *DeviceInfo
 }
 
-type ScannerTopics struct {
-	ConfigTopic       string
-	StateTopic        string
-	AvailabilityTopic string
-	AttributesTopic   string
+type bridgeTopics struct {
+	ConfigTopic     string
+	StateTopic      string
+	AttributesTopic string
 }
 
 type BridgeEntity struct {
@@ -239,16 +221,14 @@ func (integration *Integration) Stop() error {
 	defer integration.mu.Unlock()
 
 	if integration.mqtt.IsConnected() {
-		for scannerID := range integration.scanners {
-			if err := integration.publishScannerAvailability(scannerID, "offline"); err != nil {
+		for scannerID, scanner := range integration.scanners {
+			scanner.Connected = false
+			if err := integration.publishScannerConnection(scannerID); err != nil {
 				integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish offline status")
-			}
-			if err := integration.publishScannerState(scannerID, StatusUnknown); err != nil {
-				integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish unknown state")
 			}
 		}
 
-		if err := integration.publishBridgeAvailability("offline"); err != nil {
+		if err := integration.publishBridgeAvailability(StatusOffline); err != nil {
 			integration.logger.WithError(err).Error("Failed to publish bridge offline status")
 		}
 
@@ -293,25 +273,15 @@ func (integration *Integration) SetScannerDeviceInfo(scannerID string, deviceInf
 	bridgeID := generateBridgeDeviceID(integration.config)
 	scannerDeviceID := integration.generateScannerDeviceID(scannerID)
 
-	now := time.Now()
 	scanner := &ScannerDevice{
-		ID:           scannerID,
-		Name:         displayName,
-		Connected:    false,
-		Topics:       integration.generateScannerTopics(scannerID),
-		HealthTopics: integration.generateScannerHealthTopics(scannerID),
+		ID:   scannerID,
+		Name: displayName,
 		DeviceInfo: &DeviceInfo{
 			Identifiers:  []string{scannerDeviceID},
 			Name:         displayName,
 			Model:        strings.TrimSpace(deviceInfo.Product),
 			Manufacturer: strings.TrimSpace(deviceInfo.Manufacturer),
 			ViaDevice:    bridgeID,
-		},
-		Health: &ScannerHealthMetrics{
-			LastSeen:       now,
-			ReconnectCount: 0,
-			ErrorCount:     0,
-			TotalScans:     0,
 		},
 	}
 
@@ -321,25 +291,15 @@ func (integration *Integration) SetScannerDeviceInfo(scannerID string, deviceInf
 		scannerID, deviceInfo.Manufacturer, deviceInfo.Product, deviceInfo.VendorID, deviceInfo.ProductID)
 
 	if integration.mqtt.IsConnected() {
-		if err := integration.publishScannerAvailability(scannerID, "offline"); err != nil {
-			integration.logger.Errorf("Failed to publish initial availability for scanner %s: %v", scannerID, err)
+		if err := integration.publishScannerConnection(scannerID); err != nil {
+			integration.logger.Errorf("Failed to publish initial connection for scanner %s: %v", scannerID, err)
 		}
 
-		if err := integration.publishScannerDiscoveryConfig(scannerID); err != nil {
-			integration.logger.Errorf("Failed to publish discovery config for scanner %s: %v", scannerID, err)
-		}
 		if err := integration.publishScanEventDiscoveryConfig(scannerID); err != nil {
 			integration.logger.Errorf("Failed to publish scan event discovery config for scanner %s: %v", scannerID, err)
 		}
 		if err := integration.publishConnectedDiscoveryConfig(scannerID); err != nil {
 			integration.logger.Errorf("Failed to publish connected discovery config for scanner %s: %v", scannerID, err)
-		}
-		if err := integration.publishScannerHealthDiscoveryConfig(scannerID); err != nil {
-			integration.logger.Errorf("Failed to publish health discovery config for scanner %s: %v", scannerID, err)
-		}
-		// Publish static attributes once during initialization to avoid duplicate HA state changes on each scan
-		if err := integration.publishScannerAttributes(scannerID); err != nil {
-			integration.logger.Errorf("Failed to publish initial attributes for scanner %s: %v", scannerID, err)
 		}
 	}
 }
@@ -353,34 +313,10 @@ func (integration *Integration) SetScannerConnected(scannerID string, connected 
 		return fmt.Errorf("scanner %s not found", scannerID)
 	}
 
-	now := time.Now()
-	scanner.Health.LastSeen = now
-	if connected && !scanner.Connected {
-		scanner.Health.ConnectedAt = &now
-		if scanner.Health.DisconnectedAt != nil {
-			scanner.Health.ReconnectCount++
-		}
-		scanner.Health.DisconnectedAt = nil
-	} else if !connected && scanner.Connected {
-		scanner.Health.DisconnectedAt = &now
-		scanner.Health.ConnectedAt = nil
-	}
-
 	scanner.Connected = connected
-
-	if err := integration.publishScannerState(scannerID, StatusUnknown); err != nil {
-		return err
-	}
-	if err := integration.publishScannerAttributes(scannerID); err != nil {
-		return err
-	}
 
 	if err := integration.publishScannerConnection(scannerID); err != nil {
 		return err
-	}
-
-	if err := integration.publishScannerHealthState(scannerID); err != nil {
-		integration.logger.WithError(err).Errorf("Failed to publish health state for scanner %s", scannerID)
 	}
 
 	integration.bridgeEntities.publishAllStates()
@@ -391,8 +327,7 @@ func (integration *Integration) PublishBarcode(scannerID, barcode string) error 
 	integration.mu.Lock()
 	defer integration.mu.Unlock()
 
-	scanner, exists := integration.scanners[scannerID]
-	if !exists {
+	if _, exists := integration.scanners[scannerID]; !exists {
 		return fmt.Errorf("scanner %s not found", scannerID)
 	}
 
@@ -400,26 +335,7 @@ func (integration *Integration) PublishBarcode(scannerID, barcode string) error 
 		return fmt.Errorf("MQTT not connected")
 	}
 
-	now := time.Now()
-	scanner.Health.LastSeen = now
-	scanner.Health.LastScanTime = &now
-	scanner.Health.TotalScans++
-
-	if err := integration.publishScanEvent(scannerID, barcode); err != nil {
-		return err
-	}
-
-	// Only publish state on barcode scan to prevent duplicate Home Assistant state change events.
-	// Attributes are published once during scanner initialization, not on every scan.
-	if err := integration.publishScannerState(scannerID, barcode); err != nil {
-		return err
-	}
-
-	if err := integration.publishScannerHealthState(scannerID); err != nil {
-		integration.logger.WithError(err).Errorf("Failed to update health state after scan for scanner %s", scannerID)
-	}
-
-	return nil
+	return integration.publishScanEvent(scannerID, barcode)
 }
 
 func (integration *Integration) GenerateBridgeAvailabilityTopic() string {
@@ -440,39 +356,15 @@ func (integration *Integration) generateScannerDeviceID(scannerID string) string
 	return fmt.Sprintf("%s-scanner-%s", bridgeID, scannerID)
 }
 
-func (integration *Integration) generateScannerTopics(scannerID string) *ScannerTopics {
-	bridgeID := generateBridgeDeviceID(integration.config)
-	entityID := fmt.Sprintf("%s-scanner-%s", bridgeID, scannerID)
-
-	return &ScannerTopics{
-		ConfigTopic:       fmt.Sprintf("%s/sensor/%s/config", integration.config.DiscoveryPrefix, entityID),
-		StateTopic:        fmt.Sprintf("%s/sensor/%s/state", integration.config.DiscoveryPrefix, entityID),
-		AvailabilityTopic: fmt.Sprintf("%s/sensor/%s/availability", integration.config.DiscoveryPrefix, entityID),
-		AttributesTopic:   fmt.Sprintf("%s/sensor/%s/attributes", integration.config.DiscoveryPrefix, entityID),
-	}
-}
-
-func (integration *Integration) generateScannerHealthTopics(scannerID string) *ScannerTopics {
-	bridgeID := generateBridgeDeviceID(integration.config)
-	entityID := fmt.Sprintf("%s-scanner-%s-health", bridgeID, scannerID)
-
-	return &ScannerTopics{
-		ConfigTopic:       fmt.Sprintf("%s/sensor/%s/config", integration.config.DiscoveryPrefix, entityID),
-		StateTopic:        fmt.Sprintf("%s/sensor/%s/state", integration.config.DiscoveryPrefix, entityID),
-		AvailabilityTopic: fmt.Sprintf("%s/sensor/%s/availability", integration.config.DiscoveryPrefix, entityID),
-		AttributesTopic:   fmt.Sprintf("%s/sensor/%s/attributes", integration.config.DiscoveryPrefix, entityID),
-	}
-}
-
 func (integration *Integration) getScannerSummaryStatus() string {
 	connectedCount := integration.getConnectedScannerCount()
 	totalCount := len(integration.scanners)
 
 	if connectedCount == 0 {
-		return "offline"
+		return StatusOffline
 	}
 	if connectedCount == totalCount {
-		return "online"
+		return statusOnline
 	}
 	return "partial"
 }
@@ -488,29 +380,24 @@ func (integration *Integration) handleConnect() {
 	}
 
 	for scannerID := range integration.scanners {
-		if err := integration.publishScannerDiscoveryConfig(scannerID); err != nil {
-			integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish discovery config")
-		}
 		if err := integration.publishScanEventDiscoveryConfig(scannerID); err != nil {
 			integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish scan event discovery config")
 		}
 		if err := integration.publishConnectedDiscoveryConfig(scannerID); err != nil {
 			integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish connected discovery config")
 		}
-		if err := integration.publishScannerHealthDiscoveryConfig(scannerID); err != nil {
-			integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish health discovery config")
-		}
 	}
 
 	// Scanners may have been plugged or unplugged while MQTT was down, or while
 	// this program was not running: replace whatever the broker has retained.
 	for scannerID := range integration.scannerConfigs {
+		integration.removeLegacySensors(scannerID)
 		if err := integration.publishScannerConnection(scannerID); err != nil {
 			integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish scanner connection")
 		}
 	}
 
-	if err := integration.publishBridgeAvailability("online"); err != nil {
+	if err := integration.publishBridgeAvailability(statusOnline); err != nil {
 		integration.logger.WithError(err).Error("Failed to publish bridge availability")
 	}
 }
@@ -519,164 +406,20 @@ func (integration *Integration) handleDisconnect() {
 	integration.logger.Warn("MQTT disconnected")
 }
 
-func (integration *Integration) publishScannerDiscoveryConfig(scannerID string) error {
-	scanner, exists := integration.scanners[scannerID]
-	if !exists || scanner.DeviceInfo == nil {
-		return fmt.Errorf("scanner %s not found or device info not set", scannerID)
-	}
-
-	bridgeID := generateBridgeDeviceID(integration.config)
-
-	sensorName := scanner.Name
-	if sensorName == "" {
-		sensorName = scannerID
-	}
-
-	baseTopic := fmt.Sprintf("%s/sensor/%s-scanner-%s", integration.config.DiscoveryPrefix, bridgeID, scannerID)
-
-	sensorConfig := SensorConfig{
-		Name:            sensorName,
-		ObjectID:        integration.generateObjectID(scannerID),
-		DefaultEntityID: "sensor." + integration.generateObjectID(scannerID),
-		UniqueID:        fmt.Sprintf("%s-scanner-%s", bridgeID, scannerID),
-		TildeTopic:      baseTopic,
-		StateTopic:      relativeStateTopic,
-		AttributesTopic: relativeAttributesTopic,
-		Availability: []AvailabilityConfig{
-			{
-				Topic: "~/availability",
-			},
-			{
-				Topic: integration.GenerateBridgeAvailabilityTopic(),
-			},
-		},
-		AvailabilityMode: "all",
-		Device:           scanner.DeviceInfo,
-		Icon:             "mdi:barcode-scan",
-		ForceUpdate:      true,
-	}
-
-	configJSON, err := json.Marshal(sensorConfig)
-	if err != nil {
-		return fmt.Errorf("failed to marshal discovery config: %w", err)
-	}
-
-	return integration.mqtt.Publish(scanner.Topics.ConfigTopic, string(configJSON), true)
-}
-
-func (integration *Integration) publishScannerHealthDiscoveryConfig(scannerID string) error {
-	scanner, exists := integration.scanners[scannerID]
-	if !exists || scanner.DeviceInfo == nil {
-		return fmt.Errorf("scanner %s not found or device info not set", scannerID)
-	}
-
-	bridgeID := generateBridgeDeviceID(integration.config)
-	healthName := fmt.Sprintf("%s Health", scanner.Name)
-	baseTopic := fmt.Sprintf("%s/sensor/%s-scanner-%s-health", integration.config.DiscoveryPrefix, bridgeID, scannerID)
-
-	sensorConfig := SensorConfig{
-		Name:            healthName,
-		ObjectID:        integration.generateObjectID(scannerID) + "_health",
-		DefaultEntityID: "sensor." + integration.generateObjectID(scannerID) + "_health",
-		UniqueID:        fmt.Sprintf("%s-scanner-%s-health", bridgeID, scannerID),
-		TildeTopic:      baseTopic,
-		StateTopic:      relativeStateTopic,
-		AttributesTopic: relativeAttributesTopic,
-		Availability: []AvailabilityConfig{
-			{
-				Topic: integration.GenerateBridgeAvailabilityTopic(),
-			},
-		},
-		Device:         scanner.DeviceInfo,
-		Icon:           "mdi:heart-pulse",
-		ForceUpdate:    false,
-		EntityCategory: entityCategoryDiagnostic,
-	}
-
-	configJSON, err := json.Marshal(sensorConfig)
-	if err != nil {
-		return fmt.Errorf("failed to marshal health discovery config: %w", err)
-	}
-
-	return integration.mqtt.Publish(scanner.HealthTopics.ConfigTopic, string(configJSON), true)
-}
-
 func (integration *Integration) publishBridgeAvailability(status string) error {
 	topic := integration.GenerateBridgeAvailabilityTopic()
 	return integration.mqtt.Publish(topic, status, true)
 }
 
-func (integration *Integration) publishScannerAvailability(scannerID, status string) error {
-	scanner, exists := integration.scanners[scannerID]
-	if !exists {
-		return fmt.Errorf("scanner %s not found", scannerID)
-	}
-
-	return integration.mqtt.Publish(scanner.Topics.AvailabilityTopic, status, true)
-}
-
-func (integration *Integration) publishScannerState(scannerID, state string) error {
-	scanner, exists := integration.scanners[scannerID]
-	if !exists {
-		return fmt.Errorf("scanner %s not found", scannerID)
-	}
-
-	return integration.mqtt.Publish(scanner.Topics.StateTopic, state, false)
-}
-
-func (integration *Integration) publishScannerAttributes(scannerID string) error {
-	scanner, exists := integration.scanners[scannerID]
-	if !exists {
-		return fmt.Errorf("scanner %s not found", scannerID)
-	}
-
-	attributes := map[string]any{
-		"scanner_id": scannerID,
-	}
-
-	if scannerCfg, exists := integration.scannerConfigs[scannerID]; exists {
-		attributes["keyboard_layout"] = scannerCfg.KeyboardLayout
-		attributes["termination_char"] = scannerCfg.TerminationChar
-	}
-
-	attributesJSON, err := json.Marshal(attributes)
-	if err != nil {
-		return fmt.Errorf("failed to marshal attributes: %w", err)
-	}
-
-	return integration.mqtt.Publish(scanner.Topics.AttributesTopic, string(attributesJSON), false)
-}
-
-func (integration *Integration) publishScannerHealthState(scannerID string) error {
-	scanner, exists := integration.scanners[scannerID]
-	if !exists {
-		return fmt.Errorf("scanner %s not found", scannerID)
-	}
-
-	healthStatus := integration.getScannerHealthStatus(scannerID)
-	if err := integration.mqtt.Publish(scanner.HealthTopics.StateTopic, healthStatus, true); err != nil {
-		return err
-	}
-
-	attributes := integration.getScannerHealthAttributes(scannerID)
-	attributesJSON, err := json.Marshal(attributes)
-	if err != nil {
-		return fmt.Errorf("failed to marshal health attributes: %w", err)
-	}
-
-	return integration.mqtt.Publish(scanner.HealthTopics.AttributesTopic, string(attributesJSON), true)
-}
-
-func (integration *Integration) generateBridgeEntityTopics(entityType string) (topics *ScannerTopics, baseTopic string) {
+func (integration *Integration) generateBridgeEntityTopics(entityType string) (topics *bridgeTopics, baseTopic string) {
 	bridgeID := generateBridgeDeviceID(integration.config)
 	entityID := fmt.Sprintf("%s-%s", bridgeID, entityType)
 	baseTopic = fmt.Sprintf("%s/sensor/%s", integration.config.DiscoveryPrefix, entityID)
 
-	topics = &ScannerTopics{
-		ConfigTopic:       fmt.Sprintf("%s/config", baseTopic),
-		StateTopic:        fmt.Sprintf("%s/state", baseTopic),
-		AvailabilityTopic: fmt.Sprintf("%s/availability", baseTopic),
-		AttributesTopic:   fmt.Sprintf("%s/attributes", baseTopic),
+	topics = &bridgeTopics{
+		ConfigTopic:     fmt.Sprintf("%s/config", baseTopic),
+		StateTopic:      fmt.Sprintf("%s/state", baseTopic),
+		AttributesTopic: fmt.Sprintf("%s/attributes", baseTopic),
 	}
 
 	return
@@ -718,54 +461,6 @@ func (integration *Integration) getScannerList() []string {
 		scanners = append(scanners, scannerID)
 	}
 	return scanners
-}
-
-func (integration *Integration) getScannerHealthStatus(scannerID string) string {
-	scanner, exists := integration.scanners[scannerID]
-	if !exists || scanner.Health == nil {
-		return StatusUnknown
-	}
-
-	if !scanner.Connected {
-		if time.Since(scanner.Health.LastSeen) > 5*time.Minute {
-			return "stale"
-		}
-		return "disconnected"
-	}
-
-	if scanner.Health.ErrorCount > 10 {
-		return "degraded"
-	}
-
-	if scanner.Health.ReconnectCount > 5 {
-		return "unstable"
-	}
-
-	return "healthy"
-}
-
-func (integration *Integration) getScannerHealthAttributes(scannerID string) map[string]any {
-	scanner, exists := integration.scanners[scannerID]
-	if !exists || scanner.Health == nil {
-		return map[string]any{}
-	}
-
-	attributes := map[string]any{
-		"last_seen":       scanner.Health.LastSeen.Format(time.RFC3339),
-		"reconnect_count": scanner.Health.ReconnectCount,
-		"error_count":     scanner.Health.ErrorCount,
-		"total_scans":     scanner.Health.TotalScans,
-	}
-
-	if scanner.Health.ConnectedAt != nil {
-		attributes["connected_at"] = scanner.Health.ConnectedAt.Format(time.RFC3339)
-	}
-
-	if scanner.Health.DisconnectedAt != nil {
-		attributes["disconnected_at"] = scanner.Health.DisconnectedAt.Format(time.RFC3339)
-	}
-
-	return attributes
 }
 
 func (integration *Integration) getConnectedScannerCount() int {

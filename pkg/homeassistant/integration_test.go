@@ -140,82 +140,10 @@ func newTestIntegration(t *testing.T) (*Integration, *fakePublisher) {
 	return integration, publisher
 }
 
-const statusOnline = "online"
-
 const (
-	scannerStateTopic        = "homeassistant/sensor/ha-barcode-bridge-testhost-scanner-front_desk/state"
-	scannerConfigTopic       = "homeassistant/sensor/ha-barcode-bridge-testhost-scanner-front_desk/config"
 	scannerAvailabilityTopic = "homeassistant/sensor/ha-barcode-bridge-testhost-scanner-front_desk/availability"
-	scannerAttributesTopic   = "homeassistant/sensor/ha-barcode-bridge-testhost-scanner-front_desk/attributes"
-	healthStateTopic         = "homeassistant/sensor/ha-barcode-bridge-testhost-scanner-front_desk-health/state"
-	healthAttributesTopic    = "homeassistant/sensor/ha-barcode-bridge-testhost-scanner-front_desk-health/attributes"
 	bridgeAvailabilityTopic  = "homeassistant/sensor/ha-barcode-bridge-testhost/availability"
 )
-
-func TestSetScannerDeviceInfo_PublishesDiscoveryConfig(t *testing.T) {
-	_, publisher := newTestIntegration(t)
-
-	msg, ok := publisher.lastPayload(scannerConfigTopic)
-	if !ok {
-		t.Fatal("expected discovery config to be published")
-	}
-	if !msg.Retain {
-		t.Error("expected discovery config to be retained")
-	}
-
-	var sensorConfig SensorConfig
-	if err := json.Unmarshal([]byte(msg.Payload), &sensorConfig); err != nil {
-		t.Fatalf("discovery config is not valid JSON: %v", err)
-	}
-
-	if sensorConfig.Name != "ACME Scanner 3000" {
-		t.Errorf("expected sensor name 'ACME Scanner 3000', got %q", sensorConfig.Name)
-	}
-	if sensorConfig.UniqueID != "ha-barcode-bridge-testhost-scanner-front_desk" {
-		t.Errorf("unexpected unique_id %q", sensorConfig.UniqueID)
-	}
-	if sensorConfig.StateTopic != "~/state" {
-		t.Errorf("expected state topic '~/state', got %q", sensorConfig.StateTopic)
-	}
-	if sensorConfig.AvailabilityMode != "all" {
-		t.Errorf("expected availability mode 'all', got %q", sensorConfig.AvailabilityMode)
-	}
-	if len(sensorConfig.Availability) != 2 {
-		t.Fatalf("expected 2 availability topics (scanner + bridge), got %d", len(sensorConfig.Availability))
-	}
-	if sensorConfig.Device == nil || sensorConfig.Device.ViaDevice != "ha-barcode-bridge-testhost" {
-		t.Error("expected device to reference the bridge via via_device")
-	}
-
-	// The scanner starts offline until the connection event arrives.
-	availability, ok := publisher.lastPayload(scannerAvailabilityTopic)
-	if !ok || availability.Payload != StatusOffline {
-		t.Errorf("expected initial availability 'offline', got %+v", availability)
-	}
-}
-
-func TestSetScannerDeviceInfo_PublishesStaticAttributes(t *testing.T) {
-	_, publisher := newTestIntegration(t)
-
-	msg, ok := publisher.lastPayload(scannerAttributesTopic)
-	if !ok {
-		t.Fatal("expected scanner attributes to be published")
-	}
-
-	var attributes map[string]any
-	if err := json.Unmarshal([]byte(msg.Payload), &attributes); err != nil {
-		t.Fatalf("attributes are not valid JSON: %v", err)
-	}
-	if attributes["scanner_id"] != "front_desk" {
-		t.Errorf("expected scanner_id 'front_desk', got %v", attributes["scanner_id"])
-	}
-	if attributes["keyboard_layout"] != "us" {
-		t.Errorf("expected keyboard_layout 'us', got %v", attributes["keyboard_layout"])
-	}
-	if attributes["termination_char"] != "enter" {
-		t.Errorf("expected termination_char 'enter', got %v", attributes["termination_char"])
-	}
-}
 
 func TestSetScannerDeviceInfo_UnknownScannerIsIgnored(t *testing.T) {
 	publisher := newFakePublisher()
@@ -239,45 +167,12 @@ func TestSetScannerConnected_PublishesAvailability(t *testing.T) {
 		t.Errorf("expected availability 'online', got %q", msg.Payload)
 	}
 
-	health, _ := publisher.lastPayload(healthStateTopic)
-	if health.Payload != "healthy" {
-		t.Errorf("expected health 'healthy', got %q", health.Payload)
-	}
-
 	if err := integration.SetScannerConnected("front_desk", false); err != nil {
 		t.Fatalf("SetScannerConnected(false) error: %v", err)
 	}
 	msg, _ = publisher.lastPayload(scannerAvailabilityTopic)
 	if msg.Payload != StatusOffline {
 		t.Errorf("expected availability 'offline', got %q", msg.Payload)
-	}
-
-	health, _ = publisher.lastPayload(healthStateTopic)
-	if health.Payload != "disconnected" {
-		t.Errorf("expected health 'disconnected', got %q", health.Payload)
-	}
-}
-
-func TestSetScannerConnected_TracksReconnects(t *testing.T) {
-	integration, publisher := newTestIntegration(t)
-
-	for _, connected := range []bool{true, false, true} {
-		if err := integration.SetScannerConnected("front_desk", connected); err != nil {
-			t.Fatalf("SetScannerConnected(%v) error: %v", connected, err)
-		}
-	}
-
-	msg, ok := publisher.lastPayload(healthAttributesTopic)
-	if !ok {
-		t.Fatal("expected health attributes to be published")
-	}
-
-	var attributes map[string]any
-	if err := json.Unmarshal([]byte(msg.Payload), &attributes); err != nil {
-		t.Fatalf("health attributes are not valid JSON: %v", err)
-	}
-	if attributes["reconnect_count"] != float64(1) {
-		t.Errorf("expected reconnect_count 1, got %v", attributes["reconnect_count"])
 	}
 }
 
@@ -286,49 +181,6 @@ func TestSetScannerConnected_UnknownScanner(t *testing.T) {
 
 	if err := integration.SetScannerConnected("ghost", true); err == nil {
 		t.Error("expected error for unknown scanner")
-	}
-}
-
-func TestPublishBarcode(t *testing.T) {
-	integration, publisher := newTestIntegration(t)
-	_ = integration.SetScannerConnected("front_desk", true)
-
-	if err := integration.PublishBarcode("front_desk", "4006381333931"); err != nil {
-		t.Fatalf("PublishBarcode() error: %v", err)
-	}
-
-	msg, ok := publisher.lastPayload(scannerStateTopic)
-	if !ok {
-		t.Fatal("expected barcode to be published to state topic")
-	}
-	if msg.Payload != "4006381333931" {
-		t.Errorf("expected barcode payload '4006381333931', got %q", msg.Payload)
-	}
-	if msg.Retain {
-		t.Error("expected barcode state to not be retained")
-	}
-
-	attrs, _ := publisher.lastPayload(healthAttributesTopic)
-	var attributes map[string]any
-	if err := json.Unmarshal([]byte(attrs.Payload), &attributes); err != nil {
-		t.Fatalf("health attributes are not valid JSON: %v", err)
-	}
-	if attributes["total_scans"] != float64(1) {
-		t.Errorf("expected total_scans 1, got %v", attributes["total_scans"])
-	}
-}
-
-func TestPublishBarcode_UTF8Barcode(t *testing.T) {
-	integration, publisher := newTestIntegration(t)
-	_ = integration.SetScannerConnected("front_desk", true)
-
-	if err := integration.PublishBarcode("front_desk", "añcç·123"); err != nil {
-		t.Fatalf("PublishBarcode() error: %v", err)
-	}
-
-	msg, _ := publisher.lastPayload(scannerStateTopic)
-	if msg.Payload != "añcç·123" {
-		t.Errorf("expected UTF-8 barcode to pass through unchanged, got %q", msg.Payload)
 	}
 }
 
@@ -397,11 +249,6 @@ func TestStop_PublishesOfflineStates(t *testing.T) {
 	if bridge.Payload != StatusOffline {
 		t.Errorf("expected bridge availability 'offline' after stop, got %q", bridge.Payload)
 	}
-
-	state, _ := publisher.lastPayload(scannerStateTopic)
-	if state.Payload != StatusUnknown {
-		t.Errorf("expected scanner state %q after stop, got %q", StatusUnknown, state.Payload)
-	}
 }
 
 func TestOnConnectCallback_RepublishesDiscovery(t *testing.T) {
@@ -411,7 +258,7 @@ func TestOnConnectCallback_RepublishesDiscovery(t *testing.T) {
 		t.Fatalf("Start() error: %v", err)
 	}
 
-	before := len(publisher.payloadsFor(scannerConfigTopic))
+	before := len(publisher.payloadsFor(eventConfigTopic))
 
 	// Simulate an MQTT reconnect: the broker may have lost retained state.
 	publisher.mu.Lock()
@@ -422,7 +269,7 @@ func TestOnConnectCallback_RepublishesDiscovery(t *testing.T) {
 	}
 	callback()
 
-	after := len(publisher.payloadsFor(scannerConfigTopic))
+	after := len(publisher.payloadsFor(eventConfigTopic))
 	if after != before+1 {
 		t.Errorf("expected discovery config republished on reconnect (%d -> %d)", before, after)
 	}
@@ -505,11 +352,11 @@ func TestConcurrentCallbacks(t *testing.T) {
 	// Sanity check: every scanner published at least one barcode.
 	for i := range scannerCount {
 		id := fmt.Sprintf("scanner_%d", i)
-		topic := fmt.Sprintf("homeassistant/sensor/ha-barcode-bridge-testhost-scanner-%s/state", id)
+		topic := fmt.Sprintf("homeassistant/event/ha-barcode-bridge-testhost-scanner-%s/state", id)
 		payloads := publisher.payloadsFor(topic)
 		found := false
 		for _, payload := range payloads {
-			if strings.HasPrefix(payload, "code-") {
+			if strings.Contains(payload, `"barcode":"code-`) {
 				found = true
 				break
 			}
