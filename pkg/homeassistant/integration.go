@@ -18,6 +18,10 @@ const (
 	StatusUnknown = "unknown"
 
 	entityCategoryDiagnostic = "diagnostic"
+
+	// Relative to the "~" topic of a discovery config.
+	relativeStateTopic      = "~/state"
+	relativeAttributesTopic = "~/attributes"
 )
 
 // MQTTPublisher is the part of the MQTT client the integration depends on.
@@ -536,8 +540,8 @@ func (integration *Integration) publishScannerDiscoveryConfig(scannerID string) 
 		DefaultEntityID: "sensor." + integration.generateObjectID(scannerID),
 		UniqueID:        fmt.Sprintf("%s-scanner-%s", bridgeID, scannerID),
 		TildeTopic:      baseTopic,
-		StateTopic:      "~/state",
-		AttributesTopic: "~/attributes",
+		StateTopic:      relativeStateTopic,
+		AttributesTopic: relativeAttributesTopic,
 		Availability: []AvailabilityConfig{
 			{
 				Topic: "~/availability",
@@ -576,8 +580,8 @@ func (integration *Integration) publishScannerHealthDiscoveryConfig(scannerID st
 		DefaultEntityID: "sensor." + integration.generateObjectID(scannerID) + "_health",
 		UniqueID:        fmt.Sprintf("%s-scanner-%s-health", bridgeID, scannerID),
 		TildeTopic:      baseTopic,
-		StateTopic:      "~/state",
-		AttributesTopic: "~/attributes",
+		StateTopic:      relativeStateTopic,
+		AttributesTopic: relativeAttributesTopic,
 		Availability: []AvailabilityConfig{
 			{
 				Topic: integration.GenerateBridgeAvailabilityTopic(),
@@ -687,8 +691,8 @@ func (integration *Integration) publishBridgeEntityDiscoveryConfig(entityType, n
 		Name:            name,
 		UniqueID:        entityID,
 		TildeTopic:      baseTopic,
-		StateTopic:      "~/state",
-		AttributesTopic: "~/attributes",
+		StateTopic:      relativeStateTopic,
+		AttributesTopic: relativeAttributesTopic,
 		Availability: []AvailabilityConfig{
 			{
 				Topic: integration.GenerateBridgeAvailabilityTopic(),
