@@ -14,6 +14,16 @@
   },
   "packageRules": [
     {
+      "description": "The release binaries need the glibc of the runner that builds them: an older one runs on more systems",
+      "matchDatasources": [
+        "github-runners"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
       "description": "cosign 3 writes bundles; .goreleaser.yml signs with .sig and .pem files",
       "matchPackageNames": [
         "sigstore/cosign"
