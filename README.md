@@ -255,6 +255,41 @@ automation:
 
 `event.received` does not fire when the entity comes back from `unavailable`, so no extra conditions are needed.
 
+#### Scan Feedback (Symbol/Zebra scanners in SNAPI mode)
+
+A scanner with `protocol: snapi` and a `feedback_timeout` beeps the result of each scan:
+
+| Sound | Meaning |
+|---|---|
+| One short high beep | Home Assistant answered `ok` |
+| Two long low beeps | Home Assistant answered `error` |
+| Slow warble | Offline: the scan could not be sent, or no answer within `feedback_timeout` |
+
+The scanner's own beep when it reads a barcode is a setting of the scanner and stays as it is.
+Automations answer by sending `ok <scan_id>` or `error <scan_id>` to the scanner's notify entity.
+`scan_id` is an attribute of the scan event: the time of the scan in milliseconds, so a scan that
+arrives after the offline sound can be dropped instead of being done twice:
+
+```yaml
+triggers:
+  - trigger: event.received
+    target:
+      entity_id: event.workstation_kitchen_scanner
+    options:
+      event_type: scan
+conditions:
+  # Late by more than an hour is a wrong clock, not a late scan.
+  - "{{ not 6 < now().timestamp() - trigger.to_state.attributes.scan_id / 1000 < 3600 }}"
+actions:
+  - action: notify.send_message
+    target:
+      entity_id: notify.workstation_kitchen_scanner_feedback
+    data:
+      message: "ok {{ trigger.to_state.attributes.scan_id }}"
+```
+
+Tested with a DS9208. Switch the scanner to SNAPI with Zebra's tools or the barcode in its manual.
+
 #### Connected (Diagnostic Category)
 
 - **Entity ID**: `binary_sensor.{instance_id}_{scanner_id}_connected`

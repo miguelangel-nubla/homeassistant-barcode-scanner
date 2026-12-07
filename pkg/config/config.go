@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/miguelangel-nubla/homeassistant-barcode-scanner/pkg/layouts"
 	"gopkg.in/yaml.v3"
@@ -17,6 +18,9 @@ const (
 	DefaultBrokerURL      = "mqtt://localhost:1883"
 	DefaultClientID       = "ha-barcode-bridge"
 	DefaultKeyboardLayout = layouts.Fallback
+
+	ProtocolKeyboard = "keyboard"
+	ProtocolSNAPI    = "snapi"
 )
 
 type Config struct {
@@ -59,6 +63,11 @@ type ScannerConfig struct {
 	Identification  ScannerIdentification `yaml:"identification"`
 	TerminationChar string                `yaml:"termination_char,omitempty"`
 	KeyboardLayout  string                `yaml:"keyboard_layout,omitempty"`
+	// Protocol is how the scanner talks over USB: "keyboard" or "snapi".
+	Protocol string `yaml:"protocol,omitempty"`
+	// FeedbackTimeout turns on beeps for the result of each scan (snapi only):
+	// how long to wait for Home Assistant before the offline sound.
+	FeedbackTimeout time.Duration `yaml:"feedback_timeout,omitempty"`
 }
 
 type HomeAssistantConfig struct {
@@ -143,6 +152,13 @@ func (c *Config) normalizeScanners() {
 		if scanner.KeyboardLayout == "" {
 			scanner.KeyboardLayout = DefaultKeyboardLayout
 		}
+		scanner.Protocol = strings.ToLower(scanner.Protocol)
+		if scanner.Protocol == "" {
+			scanner.Protocol = ProtocolKeyboard
+		}
+		if scanner.Protocol == ProtocolSNAPI && scanner.TerminationChar == "" {
+			scanner.TerminationChar = "none" // SNAPI marks the end of a scan itself
+		}
 		c.Scanners[id] = scanner
 	}
 }
@@ -203,6 +219,9 @@ func (c *Config) validateScanners() error {
 		if err := c.validateTerminationChar(id, &scanner, validTermChars); err != nil {
 			return err
 		}
+		if err := c.validateProtocol(id, &scanner); err != nil {
+			return err
+		}
 		if err := c.validateKeyboardLayout(id, &scanner); err != nil {
 			return err
 		}
@@ -225,6 +244,20 @@ func (c *Config) validateTerminationChar(id string, scanner *ScannerConfig, vali
 	if !slices.Contains(validChars, termChar) {
 		return fmt.Errorf("scanners[%s].termination_char '%s' must be one of: %s",
 			id, scanner.TerminationChar, strings.Join(validChars, ", "))
+	}
+	return nil
+}
+
+func (c *Config) validateProtocol(id string, scanner *ScannerConfig) error {
+	if scanner.Protocol != ProtocolKeyboard && scanner.Protocol != ProtocolSNAPI {
+		return fmt.Errorf("scanners[%s].protocol '%s' must be one of: %s, %s",
+			id, scanner.Protocol, ProtocolKeyboard, ProtocolSNAPI)
+	}
+	if scanner.FeedbackTimeout < 0 {
+		return fmt.Errorf("scanners[%s].feedback_timeout must not be negative", id)
+	}
+	if scanner.FeedbackTimeout > 0 && scanner.Protocol != ProtocolSNAPI {
+		return fmt.Errorf("scanners[%s].feedback_timeout needs protocol '%s'", id, ProtocolSNAPI)
 	}
 	return nil
 }

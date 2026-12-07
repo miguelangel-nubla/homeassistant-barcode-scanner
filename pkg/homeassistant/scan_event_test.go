@@ -2,7 +2,9 @@ package homeassistant
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/miguelangel-nubla/homeassistant-barcode-scanner/pkg/config"
 )
@@ -20,7 +22,7 @@ func TestScanEvent_OneMessagePerScan(t *testing.T) {
 
 	barcodes := []string{"0012345678905", "0012345678905", `https://x.es/?a=1&b="ñ"`}
 	for _, barcode := range barcodes {
-		if err := integration.PublishBarcode("front_desk", barcode); err != nil {
+		if err := integration.PublishBarcode("front_desk", barcode, 7); err != nil {
 			t.Fatalf("PublishBarcode() error: %v", err)
 		}
 	}
@@ -121,5 +123,31 @@ func TestStart_RemovesLegacySensors(t *testing.T) {
 		if msg, ok := publisher.lastPayload(topic); !ok || msg.Payload != "" || !msg.Retain {
 			t.Errorf("expected %s to be cleared, got %+v", topic, msg)
 		}
+	}
+}
+
+func TestFeedbackEntity(t *testing.T) {
+	integration, publisher := newTestIntegration(t)
+	integration.scannerConfigs["front_desk"].FeedbackTimeout = time.Second
+
+	var got []string
+	integration.SetOnFeedbackCallback(func(scannerID, message string) {
+		got = append(got, scannerID+":"+message)
+	})
+	integration.handleConnect()
+
+	topic := integration.feedbackTopic("front_desk")
+	handler := publisher.subscriptions[topic]
+	if handler == nil {
+		t.Fatalf("expected a subscription to %s", topic)
+	}
+	handler("ok 7")
+	if len(got) != 1 || got[0] != "front_desk:ok 7" {
+		t.Errorf("unexpected feedback %v", got)
+	}
+
+	message, found := publisher.lastPayload("homeassistant/notify/" + integration.generateScannerDeviceID("front_desk") + "/config")
+	if !found || !strings.Contains(message.Payload, topic) {
+		t.Errorf("expected a notify entity with topic %s, got %q", topic, message.Payload)
 	}
 }

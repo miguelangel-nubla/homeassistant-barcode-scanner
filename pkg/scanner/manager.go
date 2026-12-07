@@ -103,6 +103,15 @@ func (sm *ScannerManager) GetScanner(id string) *BarcodeScanner {
 	return sm.scanners[id]
 }
 
+// Beep plays a sound on a scanner.
+func (sm *ScannerManager) Beep(id string, beep Beep) error {
+	scanner := sm.GetScanner(id)
+	if scanner == nil {
+		return fmt.Errorf("scanner %s not found", id)
+	}
+	return scanner.Beep(beep)
+}
+
 func (sm *ScannerManager) startScanner(cfg *config.ScannerConfig) error {
 	sm.logger.Debugf("Starting scanner: %s", cfg.ID)
 
@@ -112,6 +121,10 @@ func (sm *ScannerManager) startScanner(cfg *config.ScannerConfig) error {
 		cfg.KeyboardLayout,
 		sm.logger,
 	)
+
+	if cfg.Protocol == config.ProtocolSNAPI {
+		scanner.UseSNAPI()
+	}
 
 	scannerID := cfg.ID
 	scanner.SetOnScanCallback(func(barcode string) {

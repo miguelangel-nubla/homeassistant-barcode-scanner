@@ -30,6 +30,8 @@ type MQTTPublisher interface {
 	// PublishOnce delivers a message now or never: not retained, not resent.
 	PublishOnce(topic, payload string) error
 	IsConnected() bool
+	// Subscribe receives new messages of a topic, not retained ones.
+	Subscribe(topic string, handler func(payload string)) error
 	SetOnConnectCallback(func())
 	SetOnDisconnectCallback(func())
 }
@@ -76,6 +78,7 @@ type Integration struct {
 	mu             sync.Mutex
 	scanners       map[string]*ScannerDevice
 	scannerConfigs map[string]*config.ScannerConfig
+	onFeedback     func(scannerID, message string)
 }
 
 type ScannerDevice struct {
@@ -301,6 +304,9 @@ func (integration *Integration) SetScannerDeviceInfo(scannerID string, deviceInf
 		if err := integration.publishConnectedDiscoveryConfig(scannerID); err != nil {
 			integration.logger.Errorf("Failed to publish connected discovery config for scanner %s: %v", scannerID, err)
 		}
+		if err := integration.publishFeedbackDiscoveryConfig(scannerID); err != nil {
+			integration.logger.Errorf("Failed to publish feedback discovery config for scanner %s: %v", scannerID, err)
+		}
 	}
 }
 
@@ -323,7 +329,16 @@ func (integration *Integration) SetScannerConnected(scannerID string, connected 
 	return nil
 }
 
-func (integration *Integration) PublishBarcode(scannerID, barcode string) error {
+// SetOnFeedbackCallback sets what receives the messages sent to the scanners'
+// feedback entities. Call it before Start.
+func (integration *Integration) SetOnFeedbackCallback(callback func(scannerID, message string)) {
+	integration.mu.Lock()
+	defer integration.mu.Unlock()
+	integration.onFeedback = callback
+}
+
+// PublishBarcode sends a scan. scanID goes with it, for the answer to name it.
+func (integration *Integration) PublishBarcode(scannerID, barcode string, scanID uint64) error {
 	integration.mu.Lock()
 	defer integration.mu.Unlock()
 
@@ -335,7 +350,7 @@ func (integration *Integration) PublishBarcode(scannerID, barcode string) error 
 		return fmt.Errorf("MQTT not connected")
 	}
 
-	return integration.publishScanEvent(scannerID, barcode)
+	return integration.publishScanEvent(scannerID, barcode, scanID)
 }
 
 func (integration *Integration) GenerateBridgeAvailabilityTopic() string {
@@ -386,12 +401,23 @@ func (integration *Integration) handleConnect() {
 		if err := integration.publishConnectedDiscoveryConfig(scannerID); err != nil {
 			integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish connected discovery config")
 		}
+		if err := integration.publishFeedbackDiscoveryConfig(scannerID); err != nil {
+			integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish feedback discovery config")
+		}
 	}
 
 	// Scanners may have been plugged or unplugged while MQTT was down, or while
 	// this program was not running: replace whatever the broker has retained.
 	for scannerID := range integration.scannerConfigs {
 		integration.removeLegacySensors(scannerID)
+		if integration.hasFeedback(scannerID) && integration.onFeedback != nil {
+			onFeedback := integration.onFeedback
+			if err := integration.mqtt.Subscribe(integration.feedbackTopic(scannerID), func(message string) {
+				onFeedback(scannerID, message)
+			}); err != nil {
+				integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to subscribe to feedback")
+			}
+		}
 		if err := integration.publishScannerConnection(scannerID); err != nil {
 			integration.logger.WithField("scanner_id", scannerID).WithError(err).Error("Failed to publish scanner connection")
 		}
@@ -400,6 +426,8 @@ func (integration *Integration) handleConnect() {
 	if err := integration.publishBridgeAvailability(statusOnline); err != nil {
 		integration.logger.WithError(err).Error("Failed to publish bridge availability")
 	}
+
+	integration.bridgeEntities.publishAllStates()
 }
 
 func (integration *Integration) handleDisconnect() {

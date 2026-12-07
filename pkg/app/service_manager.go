@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/sirupsen/logrus"
 
@@ -85,9 +84,6 @@ func (sm *ServiceManager) StartAll() error {
 	if mqttClient != nil {
 		if err := mqttClient.Connect(); err != nil {
 			return fmt.Errorf("MQTT connection failed: %w", err)
-		}
-		if err := mqttClient.WaitForConnection(10 * time.Second); err != nil {
-			return fmt.Errorf("MQTT connection timeout: %w", err)
 		}
 		sm.logger.Info("MQTT service started")
 	}

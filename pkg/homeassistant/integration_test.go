@@ -17,11 +17,12 @@ import (
 // fakePublisher records published MQTT messages in place of a real broker
 // connection.
 type fakePublisher struct {
-	mu           sync.Mutex
-	connected    bool
-	messages     []fakeMessage
-	onConnect    func()
-	onDisconnect func()
+	mu            sync.Mutex
+	connected     bool
+	messages      []fakeMessage
+	subscriptions map[string]func(string)
+	onConnect     func()
+	onDisconnect  func()
 }
 
 type fakeMessage struct {
@@ -52,6 +53,16 @@ func (f *fakePublisher) PublishOnce(topic, payload string) error {
 		return fmt.Errorf("not connected")
 	}
 	f.messages = append(f.messages, fakeMessage{Topic: topic, Payload: payload, Once: true})
+	return nil
+}
+
+func (f *fakePublisher) Subscribe(topic string, handler func(string)) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.subscriptions == nil {
+		f.subscriptions = make(map[string]func(string))
+	}
+	f.subscriptions[topic] = handler
 	return nil
 }
 
@@ -187,7 +198,7 @@ func TestSetScannerConnected_UnknownScanner(t *testing.T) {
 func TestPublishBarcode_UnknownScanner(t *testing.T) {
 	integration, _ := newTestIntegration(t)
 
-	if err := integration.PublishBarcode("ghost", "123"); err == nil {
+	if err := integration.PublishBarcode("ghost", "123", 1); err == nil {
 		t.Error("expected error for unknown scanner")
 	}
 }
@@ -199,7 +210,7 @@ func TestPublishBarcode_NotConnected(t *testing.T) {
 	publisher.connected = false
 	publisher.mu.Unlock()
 
-	if err := integration.PublishBarcode("front_desk", "123"); err == nil {
+	if err := integration.PublishBarcode("front_desk", "123", 1); err == nil {
 		t.Error("expected error when MQTT is not connected")
 	}
 }
@@ -324,7 +335,7 @@ func TestConcurrentCallbacks(t *testing.T) {
 			integration.SetScannerDeviceInfo(id, testDeviceInfo())
 			for range 25 {
 				_ = integration.SetScannerConnected(id, true)
-				_ = integration.PublishBarcode(id, "code-"+id)
+				_ = integration.PublishBarcode(id, "code-"+id, 1)
 				_ = integration.SetScannerConnected(id, false)
 			}
 		}()

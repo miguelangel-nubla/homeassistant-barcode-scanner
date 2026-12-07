@@ -42,6 +42,7 @@ type BinarySensorConfig struct {
 type ScanEvent struct {
 	EventType string `json:"event_type"`
 	Barcode   string `json:"barcode"`
+	ScanID    uint64 `json:"scan_id"`
 }
 
 func (integration *Integration) generateObjectID(scannerID string) string {
@@ -102,6 +103,57 @@ func (integration *Integration) publishConnectedDiscoveryConfig(scannerID string
 	})
 }
 
+// NotifyConfig is the MQTT discovery config of a scanner's feedback entity.
+type NotifyConfig struct {
+	Name             string               `json:"name"`
+	DefaultEntityID  string               `json:"default_entity_id"`
+	UniqueID         string               `json:"unique_id"`
+	CommandTopic     string               `json:"command_topic"`
+	Availability     []AvailabilityConfig `json:"availability"`
+	AvailabilityMode string               `json:"availability_mode"`
+	Device           *DeviceInfo          `json:"device"`
+	Icon             string               `json:"icon"`
+}
+
+func (integration *Integration) feedbackTopic(scannerID string) string {
+	return fmt.Sprintf("%s/sensor/%s/feedback",
+		integration.config.DiscoveryPrefix, integration.generateScannerDeviceID(scannerID))
+}
+
+func (integration *Integration) hasFeedback(scannerID string) bool {
+	scannerConfig := integration.scannerConfigs[scannerID]
+	return scannerConfig != nil && scannerConfig.FeedbackTimeout > 0
+}
+
+// publishFeedbackDiscoveryConfig publishes the notify entity automations send
+// a scan's result to, or removes it from a scanner without feedback.
+func (integration *Integration) publishFeedbackDiscoveryConfig(scannerID string) error {
+	scanner, exists := integration.scanners[scannerID]
+	if !exists {
+		return fmt.Errorf("scanner %s not found", scannerID)
+	}
+
+	topic := fmt.Sprintf("%s/notify/%s/config",
+		integration.config.DiscoveryPrefix, integration.generateScannerDeviceID(scannerID))
+	if !integration.hasFeedback(scannerID) {
+		return integration.mqtt.Publish(topic, "", true)
+	}
+
+	return integration.publishConfig(topic, NotifyConfig{
+		Name:            "Feedback",
+		DefaultEntityID: "notify." + integration.generateObjectID(scannerID) + "_feedback",
+		UniqueID:        integration.generateScannerDeviceID(scannerID) + "-feedback",
+		CommandTopic:    integration.feedbackTopic(scannerID),
+		Availability: []AvailabilityConfig{
+			{Topic: integration.scannerAvailabilityTopic(scannerID)},
+			{Topic: integration.GenerateBridgeAvailabilityTopic()},
+		},
+		AvailabilityMode: "all",
+		Device:           scanner.DeviceInfo,
+		Icon:             "mdi:volume-high",
+	})
+}
+
 func (integration *Integration) publishConfig(topic string, discoveryConfig any) error {
 	configJSON, err := json.Marshal(discoveryConfig)
 	if err != nil {
@@ -126,8 +178,8 @@ func (integration *Integration) publishScannerConnection(scannerID string) error
 
 // publishScanEvent sends a scan at most once: a scan delivered twice or after
 // an outage would make automations act on a barcode nobody just scanned.
-func (integration *Integration) publishScanEvent(scannerID, barcode string) error {
-	payload, err := json.Marshal(ScanEvent{EventType: ScanEventType, Barcode: barcode})
+func (integration *Integration) publishScanEvent(scannerID, barcode string, scanID uint64) error {
+	payload, err := json.Marshal(ScanEvent{EventType: ScanEventType, Barcode: barcode, ScanID: scanID})
 	if err != nil {
 		return fmt.Errorf("failed to marshal scan event: %w", err)
 	}

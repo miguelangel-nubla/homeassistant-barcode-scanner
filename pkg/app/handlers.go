@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+	"sync/atomic"
+	"time"
 
 	"github.com/sirupsen/logrus"
 
@@ -10,7 +12,9 @@ import (
 )
 
 type EventHandlers struct {
-	logger *logrus.Logger
+	logger   *logrus.Logger
+	feedback *Feedback
+	lastScan atomic.Uint64
 }
 
 func NewEventHandlers(logger *logrus.Logger) *EventHandlers {
@@ -23,10 +27,26 @@ func (h *EventHandlers) SetupHandlers(
 	services *ServiceManager,
 	haManager *homeassistant.Integration,
 	scannerManager *scanner.ScannerManager,
+	feedbackTimeouts map[string]time.Duration,
 ) {
+	h.feedback = NewFeedback(feedbackTimeouts, scannerManager.Beep, h.logger)
+	haManager.SetOnFeedbackCallback(h.feedback.Answer)
+
 	scannerManager.SetOnScanCallback(h.createBarcodeHandler(haManager))
 
 	scannerManager.SetOnConnectionChangeCallback(h.createConnectionHandler(services, haManager))
+}
+
+// nextScanID returns the time in milliseconds, or the next number if taken.
+// Automations can tell from it a scan that took too long to arrive.
+func (h *EventHandlers) nextScanID() uint64 {
+	for {
+		last := h.lastScan.Load()
+		next := max(last+1, uint64(time.Now().UnixMilli())) // #nosec G115 - never negative
+		if h.lastScan.CompareAndSwap(last, next) {
+			return next
+		}
+	}
 }
 
 func (h *EventHandlers) createBarcodeHandler(haManager *homeassistant.Integration) func(string, string) {
@@ -38,9 +58,27 @@ func (h *EventHandlers) createBarcodeHandler(haManager *homeassistant.Integratio
 		})
 		logger.Info("Barcode scanned")
 
-		if err := haManager.PublishBarcode(scannerID, barcode); err != nil {
-			logger.WithError(err).Error("Failed to publish barcode to Home Assistant")
+		scanID := h.nextScanID()
+		publish := func() {
+			h.publishScan(haManager, logger, scannerID, barcode, scanID)
 		}
+
+		if h.feedback.Expect(scannerID, scanID) {
+			// Publishing can block while the connection is failing; the next
+			// scan needs its feedback too.
+			go publish()
+		} else {
+			publish()
+		}
+	}
+}
+
+func (h *EventHandlers) publishScan(
+	haManager *homeassistant.Integration, logger *logrus.Entry, scannerID, barcode string, scanID uint64,
+) {
+	if err := haManager.PublishBarcode(scannerID, barcode, scanID); err != nil {
+		logger.WithError(err).Error("Failed to publish barcode to Home Assistant")
+		h.feedback.Offline(scannerID, scanID)
 	}
 }
 

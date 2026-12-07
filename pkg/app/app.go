@@ -53,7 +53,11 @@ func (app *Application) Initialize() error {
 	scannerManager := scanner.NewScannerManagerFromMap(app.config.Scanners, app.logger)
 	scannerManager.SetReconnectDelay(5 * time.Second)
 
+	feedbackTimeouts := make(map[string]time.Duration)
 	for _, scannerConfig := range app.config.Scanners {
+		if scannerConfig.FeedbackTimeout > 0 {
+			feedbackTimeouts[scannerConfig.ID] = scannerConfig.FeedbackTimeout
+		}
 		scannerName := scannerConfig.Name
 		if scannerName == "" {
 			scannerName = scannerConfig.ID
@@ -65,7 +69,7 @@ func (app *Application) Initialize() error {
 	app.services.Register("homeassistant", haManager)
 	app.services.Register("scanner", scannerManager)
 
-	app.handlers.SetupHandlers(app.services, haManager, scannerManager)
+	app.handlers.SetupHandlers(app.services, haManager, scannerManager, feedbackTimeouts)
 
 	return nil
 }

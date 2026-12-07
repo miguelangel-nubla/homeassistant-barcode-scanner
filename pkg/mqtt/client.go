@@ -83,10 +83,14 @@ func (c *Client) buildClientOptions() *mqtt.ClientOptions {
 }
 
 func (c *Client) SetOnConnectCallback(callback func()) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
 	c.onConnect = callback
 }
 
 func (c *Client) SetOnDisconnectCallback(callback func()) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
 	c.onDisconnect = callback
 }
 
@@ -94,44 +98,23 @@ func (c *Client) Start() error {
 	return c.Connect()
 }
 
+// Connect waits a while for the broker. Without an answer it returns anyway
+// and the connection is retried in the background until it works: scanners
+// with feedback can then tell that a scan went nowhere.
 func (c *Client) Connect() error {
-	return c.ConnectWithRetry(3, 2*time.Second)
-}
+	c.logger.Infof("Connecting to MQTT broker: %s", c.config.BrokerURL)
 
-func (c *Client) ConnectWithRetry(maxRetries int, retryDelay time.Duration) error {
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		if attempt > 0 {
-			c.logger.WithField("attempt", attempt+1).Warn("Retrying MQTT connection...")
-			time.Sleep(retryDelay)
-			retryDelay *= 2 // exponential backoff
-		}
-
-		c.logger.Infof("Connecting to MQTT broker: %s (attempt %d/%d)", c.config.BrokerURL, attempt+1, maxRetries+1)
-
-		token := c.client.Connect()
-
-		// Use WaitTimeout instead of Wait to prevent hanging
-		if !token.WaitTimeout(DefaultConnectTimeout) {
-			c.logger.Warn("MQTT connection attempt timed out")
-			if attempt == maxRetries {
-				return fmt.Errorf("MQTT connection timed out after %d attempts", maxRetries+1)
-			}
-			continue
-		}
-
-		if token.Error() != nil {
-			c.logger.WithError(token.Error()).Warn("MQTT connection failed")
-			if attempt == maxRetries {
-				return fmt.Errorf("failed to connect to MQTT broker after %d attempts: %w", maxRetries+1, token.Error())
-			}
-			continue
-		}
-
-		c.logger.Info("Successfully connected to MQTT broker")
+	token := c.client.Connect()
+	if !token.WaitTimeout(DefaultConnectTimeout) {
+		c.logger.Warn("MQTT broker not reachable yet, retrying in the background")
 		return nil
 	}
+	if err := token.Error(); err != nil {
+		return fmt.Errorf("failed to connect to MQTT broker: %w", err)
+	}
 
-	return fmt.Errorf("failed to connect to MQTT broker after %d attempts", maxRetries+1)
+	c.logger.Info("Successfully connected to MQTT broker")
+	return nil
 }
 
 func (c *Client) Stop() error {
@@ -156,6 +139,20 @@ func (c *Client) Publish(topic, payload string, retain bool) error {
 // delivered twice nor resent after reconnecting.
 func (c *Client) PublishOnce(topic, payload string) error {
 	return c.publish(topic, payload, 0, false)
+}
+
+// Subscribe receives new messages of a topic. Retained ones are ignored: they
+// are from before. Subscribe again after each reconnection.
+func (c *Client) Subscribe(topic string, handler func(payload string)) error {
+	token := c.client.Subscribe(topic, 0, func(_ mqtt.Client, message mqtt.Message) {
+		if !message.Retained() {
+			handler(string(message.Payload()))
+		}
+	})
+	if !token.WaitTimeout(DefaultConnectTimeout) {
+		return fmt.Errorf("timeout subscribing to %s", topic)
+	}
+	return token.Error()
 }
 
 func (c *Client) publish(topic, payload string, qos byte, retain bool) error {
@@ -198,8 +195,11 @@ func (c *Client) handleConnect(client mqtt.Client) {
 		}
 	}
 
-	if c.onConnect != nil {
-		c.onConnect()
+	c.mutex.RLock()
+	callback := c.onConnect
+	c.mutex.RUnlock()
+	if callback != nil {
+		callback()
 	}
 }
 
@@ -208,8 +208,11 @@ func (c *Client) handleDisconnect(client mqtt.Client, err error) {
 	c.logger.Info("MQTT client will attempt automatic reconnection...")
 	c.setConnected(false)
 
-	if c.onDisconnect != nil {
-		c.onDisconnect()
+	c.mutex.RLock()
+	callback := c.onDisconnect
+	c.mutex.RUnlock()
+	if callback != nil {
+		callback()
 	}
 }
 

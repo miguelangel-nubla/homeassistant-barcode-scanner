@@ -60,6 +60,17 @@ scanners:
     keyboard_layout: "es" # Spanish keyboard layout example
     termination_char: "enter" # "enter", "tab", or "none" for auto-timeout
 
+  # Symbol/Zebra scanner in SNAPI mode: it beeps the result of each scan
+  kitchen_scanner:
+    name: "Kitchen"
+    identification:
+      vendor_id: 0x05e0
+      product_id: 0x1900 # SNAPI mode
+    protocol: "snapi" # "keyboard" (default) or "snapi"
+    # Beep what Home Assistant answers, or the offline sound without an answer
+    # in this time. Leave it out for no beeps. See "Scan feedback" in the README.
+    feedback_timeout: 6s
+
 # Home Assistant integration configuration
 homeassistant:
   # MQTT discovery prefix
