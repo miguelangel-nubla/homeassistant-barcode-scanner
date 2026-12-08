@@ -1,0 +1,2 @@
+# The client library of Home Assistant's ESPHome integration
+aioesphomeapi==46.34.0

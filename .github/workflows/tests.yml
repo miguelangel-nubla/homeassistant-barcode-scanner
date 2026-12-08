@@ -21,4 +21,7 @@ jobs:
           yamllint .
       - name: run go tests
         run: |
-          go test -timeout 60s ./...
+          make test
+      - name: run the end-to-end test with Home Assistant's ESPHome client
+        run: |
+          make e2e
