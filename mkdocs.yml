@@ -1,4 +1,4 @@
-site_name: Go Project Template
+site_name: Home Assistant Barcode Scanner Bridge
 site_url: https://miguelangel-nubla.github.io/homeassistant-barcode-scanner
 repo_name: miguelangel-nubla/homeassistant-barcode-scanner
 repo_url: https://github.com/miguelangel-nubla/homeassistant-barcode-scanner
@@ -25,6 +25,9 @@ markdown_extensions:
   - admonition
   - pymdownx.highlight
   - pymdownx.superfences
+  - pymdownx.snippets:
+      base_path: .
+      check_paths: true
   - pymdownx.tabbed:
       alternate_style: true
   - toc:
@@ -33,3 +36,9 @@ markdown_extensions:
 # Page tree
 nav:
   - Home: index.md
+  - Installation: installation.md
+  - Configuration: configuration.md
+  - Home Assistant: home-assistant.md
+  - Troubleshooting: troubleshooting.md
+  - Upgrading: upgrading.md
+  - Development: development.md

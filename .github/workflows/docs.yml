@@ -7,6 +7,11 @@ on:
       - main
     paths:
       - docs/**
+      - mkdocs.yml
+      # Included in the pages
+      - README.md
+      - config.example.yaml
+      - compose.yaml
 
 # Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
@@ -49,7 +54,7 @@ jobs:
           pip install mkdocs-material
       - name: run mkdocs material
         run: |
-          mkdocs build
+          mkdocs build --strict
       - name: upload artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
