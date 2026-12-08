@@ -29,7 +29,7 @@ func (h *EventHandlers) SetupHandlers(
 	scannerManager *scanner.ScannerManager,
 	feedbackTimeouts map[string]time.Duration,
 ) {
-	h.feedback = NewFeedback(feedbackTimeouts, scannerManager.Beep, h.logger)
+	h.feedback = NewFeedback(feedbackTimeouts, scannerManager.Signal, h.logger)
 	haManager.SetOnFeedbackCallback(h.feedback.Answer)
 
 	scannerManager.SetOnScanCallback(h.createBarcodeHandler(haManager))

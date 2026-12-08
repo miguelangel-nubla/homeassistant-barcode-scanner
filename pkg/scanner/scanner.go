@@ -31,20 +31,12 @@ type BarcodeScanner struct {
 	cancel context.CancelFunc
 	mutex  sync.RWMutex
 
-	hidProcessor *HIDProcessor
-	snapi        *SNAPIProcessor // set for SNAPI scanners, used instead of hidProcessor
-	writeMutex   sync.Mutex
-}
-
-// reportProcessor turns a scanner's USB reports into scans.
-type reportProcessor interface {
-	ProcessData(data []byte)
-	CheckTimeout()
-	Reset()
+	protocol   Protocol
+	writeMutex sync.Mutex
 }
 
 func NewBarcodeScanner(
-	ident config.ScannerIdentification, terminationChar, keyboardLayout string, logger *logrus.Logger,
+	ident config.ScannerIdentification, protocol, terminationChar, keyboardLayout string, logger *logrus.Logger,
 ) *BarcodeScanner {
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -56,24 +48,10 @@ func NewBarcodeScanner(
 		cancel:         cancel,
 	}
 
-	s.hidProcessor = NewHIDProcessor(terminationChar, keyboardLayout, logger)
-	s.hidProcessor.SetOnScanCallback(s.emitScan)
+	s.protocol = newProtocol(protocol, terminationChar, keyboardLayout, logger)
+	s.protocol.SetOnScanCallback(s.emitScan)
 
 	return s
-}
-
-// UseSNAPI makes the scanner speak SNAPI instead of being a keyboard. Call it
-// before Start.
-func (s *BarcodeScanner) UseSNAPI() {
-	s.snapi = NewSNAPIProcessor(s.logger)
-	s.snapi.SetOnScanCallback(s.emitScan)
-}
-
-func (s *BarcodeScanner) processor() reportProcessor {
-	if s.snapi != nil {
-		return s.snapi
-	}
-	return s.hidProcessor
 }
 
 func (s *BarcodeScanner) emitScan(barcode string) {
@@ -86,12 +64,13 @@ func (s *BarcodeScanner) emitScan(barcode string) {
 	}
 }
 
-// Beep plays a sound on a SNAPI scanner.
-func (s *BarcodeScanner) Beep(beep Beep) error {
-	if s.snapi == nil {
-		return ErrBeepUnsupported
+// Signal tells the person scanning something, if the scanner can.
+func (s *BarcodeScanner) Signal(signal Signal) error {
+	report := s.protocol.SignalReport(signal)
+	if report == nil {
+		return ErrSignalUnsupported
 	}
-	return s.write(snapiBeepCommand(beep))
+	return s.write(report)
 }
 
 func (s *BarcodeScanner) write(report []byte) error {
@@ -282,8 +261,7 @@ func (s *BarcodeScanner) runReadLoop() {
 	const tickerInterval = 10 * time.Millisecond
 
 	// Discard any partial scan left over from a previous connection.
-	processor := s.processor()
-	processor.Reset()
+	s.protocol.Reset()
 
 	timeoutTicker := time.NewTicker(tickerInterval)
 	defer timeoutTicker.Stop()
@@ -299,12 +277,12 @@ func (s *BarcodeScanner) runReadLoop() {
 			return
 
 		case <-timeoutTicker.C:
-			processor.CheckTimeout()
+			s.protocol.CheckTimeout()
 
 		case data := <-dataChan:
 			// Key-release reports (all zeros) are processed too: they reset
 			// the held-key tracking that deduplicates repeated reports.
-			processor.ProcessData(data)
+			s.protocol.ProcessData(data)
 
 		case err := <-errorChan:
 			s.logger.Warnf("HID read error: %v", err)
@@ -357,10 +335,7 @@ func (s *BarcodeScanner) hidReadGoroutine(dataChan chan<- []byte, errorChan chan
 }
 
 func (s *BarcodeScanner) acknowledge(report []byte) {
-	if s.snapi == nil {
-		return
-	}
-	if ack := snapiAck(report); ack != nil {
+	if ack := s.protocol.Ack(report); ack != nil {
 		if err := s.write(ack); err != nil {
 			s.logger.WithError(err).Warn("Failed to acknowledge scanner report")
 		}

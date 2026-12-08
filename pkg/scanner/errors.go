@@ -6,5 +6,5 @@ import "errors"
 // opened, which usually points to missing permissions (udev rules on Linux).
 var ErrDeviceOpenFailed = errors.New("failed to open device")
 
-// ErrBeepUnsupported indicates a scanner that cannot be told to beep.
-var ErrBeepUnsupported = errors.New("scanner cannot beep: not using SNAPI")
+// ErrSignalUnsupported indicates a scanner that cannot be told to beep.
+var ErrSignalUnsupported = errors.New("the scanner's protocol has no signals")

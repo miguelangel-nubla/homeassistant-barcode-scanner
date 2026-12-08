@@ -17,21 +17,21 @@ func TestFeedback(t *testing.T) {
 	tests := []struct {
 		name string
 		run  func(f *Feedback)
-		want []scanner.Beep
+		want []scanner.Signal
 	}{
-		{"ok", func(f *Feedback) { f.Expect(gun, 1); f.Answer(gun, "ok 1") }, []scanner.Beep{scanner.BeepLowHigh}},
-		{"error", func(f *Feedback) { f.Expect(gun, 1); f.Answer(gun, "error 1") }, []scanner.Beep{scanner.BeepTwoLongLow}},
-		{"no answer", func(f *Feedback) { f.Expect(gun, 1) }, []scanner.Beep{scanner.BeepSlowWarble}},
-		{"offline plays once", func(f *Feedback) { f.Expect(gun, 1); f.Offline(gun, 1) }, []scanner.Beep{scanner.BeepSlowWarble}},
+		{"ok", func(f *Feedback) { f.Expect(gun, 1); f.Answer(gun, "ok 1") }, []scanner.Signal{scanner.SignalOK}},
+		{"error", func(f *Feedback) { f.Expect(gun, 1); f.Answer(gun, "error 1") }, []scanner.Signal{scanner.SignalError}},
+		{"no answer", func(f *Feedback) { f.Expect(gun, 1) }, []scanner.Signal{scanner.SignalOffline}},
+		{"offline plays once", func(f *Feedback) { f.Expect(gun, 1); f.Offline(gun, 1) }, []scanner.Signal{scanner.SignalOffline}},
 		{
 			"answers only its scan",
 			func(f *Feedback) { f.Expect(gun, 1); f.Expect(gun, 2); f.Answer(gun, "ok 2") },
-			[]scanner.Beep{scanner.BeepLowHigh, scanner.BeepSlowWarble},
+			[]scanner.Signal{scanner.SignalOK, scanner.SignalOffline},
 		},
 		{
 			"late answer",
 			func(f *Feedback) { f.Expect(gun, 1); time.Sleep(7 * time.Second); f.Answer(gun, "ok 1") },
-			[]scanner.Beep{scanner.BeepSlowWarble, scanner.BeepLowHigh},
+			[]scanner.Signal{scanner.SignalOffline, scanner.SignalOK},
 		},
 		{"unknown messages", func(f *Feedback) { f.Answer(gun, "ok"); f.Answer(gun, "hello 1") }, nil},
 		{"scanner without feedback", func(f *Feedback) { f.Expect("other", 1); f.Answer("other", "ok 1") }, nil},
@@ -41,13 +41,13 @@ func TestFeedback(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var mu sync.Mutex
-				var got []scanner.Beep
+				var got []scanner.Signal
 				logger := logrus.New()
 				logger.SetLevel(logrus.PanicLevel)
-				f := NewFeedback(map[string]time.Duration{gun: 6 * time.Second}, func(_ string, beep scanner.Beep) error {
+				f := NewFeedback(map[string]time.Duration{gun: 6 * time.Second}, func(_ string, signal scanner.Signal) error {
 					mu.Lock()
 					defer mu.Unlock()
-					got = append(got, beep)
+					got = append(got, signal)
 					return nil
 				}, logger)
 

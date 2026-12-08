@@ -20,7 +20,7 @@ const (
 // answers, or the offline sound when no answer arrives in time.
 type Feedback struct {
 	timeouts map[string]time.Duration // by scanner; only those with feedback
-	beep     func(scannerID string, beep scanner.Beep) error
+	send     func(scannerID string, signal scanner.Signal) error
 	logger   *logrus.Logger
 
 	mu      sync.Mutex
@@ -28,11 +28,11 @@ type Feedback struct {
 }
 
 func NewFeedback(
-	timeouts map[string]time.Duration, beep func(string, scanner.Beep) error, logger *logrus.Logger,
+	timeouts map[string]time.Duration, send func(string, scanner.Signal) error, logger *logrus.Logger,
 ) *Feedback {
 	return &Feedback{
 		timeouts: timeouts,
-		beep:     beep,
+		send:     send,
 		logger:   logger,
 		pending:  make(map[string]map[uint64]*time.Timer),
 	}
@@ -59,7 +59,7 @@ func (f *Feedback) Expect(scannerID string, scanID uint64) bool {
 func (f *Feedback) Offline(scannerID string, scanID uint64) {
 	if f.settle(scannerID, scanID) {
 		f.logger.WithField("scanner_id", scannerID).Warn("No answer from Home Assistant for the scan")
-		f.play(scannerID, scanner.BeepSlowWarble)
+		f.play(scannerID, scanner.SignalOffline)
 	}
 }
 
@@ -73,9 +73,9 @@ func (f *Feedback) Answer(scannerID, message string) {
 	result, id, _ := strings.Cut(strings.TrimSpace(message), " ")
 	scanID, err := strconv.ParseUint(strings.TrimSpace(id), 10, 64)
 
-	beep := scanner.BeepLowHigh
+	signal := scanner.SignalOK
 	if result == feedbackError {
-		beep = scanner.BeepTwoLongLow
+		signal = scanner.SignalError
 	}
 	if err != nil || (result != feedbackOK && result != feedbackError) {
 		f.logger.WithField("scanner_id", scannerID).Warnf("Ignoring unknown feedback %q", message)
@@ -83,7 +83,7 @@ func (f *Feedback) Answer(scannerID, message string) {
 	}
 
 	f.settle(scannerID, scanID)
-	f.play(scannerID, beep)
+	f.play(scannerID, signal)
 }
 
 // settle stops waiting for a scan and reports whether it was being waited for.
@@ -99,8 +99,8 @@ func (f *Feedback) settle(scannerID string, scanID uint64) bool {
 	return waiting
 }
 
-func (f *Feedback) play(scannerID string, beep scanner.Beep) {
-	if err := f.beep(scannerID, beep); err != nil {
-		f.logger.WithField("scanner_id", scannerID).WithError(err).Warn("Failed to beep")
+func (f *Feedback) play(scannerID string, signal scanner.Signal) {
+	if err := f.send(scannerID, signal); err != nil {
+		f.logger.WithField("scanner_id", scannerID).WithError(err).Warn("Failed to play the result")
 	}
 }

@@ -22,33 +22,11 @@ const (
 	snapiCommandSize   = 32
 )
 
-// Beep is a sound of the scanner, a value of its attribute 6000.
-type Beep byte
-
-const (
-	BeepLowHigh    Beep = 23
-	BeepTwoLongLow Beep = 16
-	BeepSlowWarble Beep = 21
-)
-
-// snapiBeepCommand sets attribute 6000 (0x1770, type 'X') to the sound.
-func snapiBeepCommand(beep Beep) []byte {
-	command := make([]byte, snapiCommandSize)
-	copy(command, []byte{snapiOutCommand, 0x40, 0x00, 0x08, 0x00, 0x08, 0x05, 0x00, 0x17, 0x70, 'X', byte(beep)})
-	return command
-}
-
-// snapiAck returns the acknowledgement a report needs, or nil. A scanner whose
-// scan is not acknowledged reports a transmission error to the user.
-func snapiAck(report []byte) []byte {
-	if len(report) == 0 {
-		return nil
-	}
-	switch report[0] {
-	case snapiInScan, snapiInScanLarge, snapiInResponse:
-		return []byte{snapiOutStatus, report[0], snapiStatusSuccess, 0}
-	}
-	return nil
+// snapiSounds are values of the scanner's attribute 6000.
+var snapiSounds = map[Signal]byte{
+	SignalOK:      23, // low-high: unlike the scanner's own beep
+	SignalError:   16, // two long low
+	SignalOffline: 21, // slow warble
 }
 
 // SNAPIProcessor assembles scans from SNAPI reports.
@@ -61,6 +39,30 @@ type SNAPIProcessor struct {
 
 func NewSNAPIProcessor(logger *logrus.Logger) *SNAPIProcessor {
 	return &SNAPIProcessor{logger: logger}
+}
+
+// SignalReport sets attribute 6000 (0x1770, type 'X') to the signal's sound.
+func (p *SNAPIProcessor) SignalReport(signal Signal) []byte {
+	sound, known := snapiSounds[signal]
+	if !known {
+		return nil
+	}
+	command := make([]byte, snapiCommandSize)
+	copy(command, []byte{snapiOutCommand, 0x40, 0x00, 0x08, 0x00, 0x08, 0x05, 0x00, 0x17, 0x70, 'X', sound})
+	return command
+}
+
+// Ack returns the acknowledgement a report needs, or nil. A scanner whose
+// scan is not acknowledged reports a transmission error to the user.
+func (p *SNAPIProcessor) Ack(report []byte) []byte {
+	if len(report) == 0 {
+		return nil
+	}
+	switch report[0] {
+	case snapiInScan, snapiInScanLarge, snapiInResponse:
+		return []byte{snapiOutStatus, report[0], snapiStatusSuccess, 0}
+	}
+	return nil
 }
 
 func (p *SNAPIProcessor) SetOnScanCallback(callback func(string)) {

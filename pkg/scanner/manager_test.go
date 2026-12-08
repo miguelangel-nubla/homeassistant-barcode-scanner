@@ -85,8 +85,8 @@ func TestScannerManager_ScanCallbackReceivesScannerID(t *testing.T) {
 	defer func() { _ = manager.Stop() }()
 
 	scanner := manager.GetScanner("front_desk")
-	typeKeys(scanner.hidProcessor, 0, 0x04, 0x05, 0x06)
-	scanner.hidProcessor.ProcessData(report(0, hidKeyEnter))
+	typeKeys(scanner.protocol, 0, 0x04, 0x05, 0x06)
+	scanner.protocol.ProcessData(report(0, hidKeyEnter))
 
 	if len(events) != 1 {
 		t.Fatalf("expected 1 scan event, got %d", len(events))

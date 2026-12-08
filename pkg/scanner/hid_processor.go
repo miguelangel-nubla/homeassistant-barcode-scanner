@@ -175,3 +175,9 @@ func (p *HIDProcessor) isTerminationKey(keyCode byte) bool {
 		return keyCode == hidKeyEnter
 	}
 }
+
+// Ack returns nil: keyboards expect no answer.
+func (p *HIDProcessor) Ack([]byte) []byte { return nil }
+
+// SignalReport returns nil: keyboards can't be told to beep.
+func (p *HIDProcessor) SignalReport(Signal) []byte { return nil }

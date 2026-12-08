@@ -42,7 +42,7 @@ func scanProcessor(t *testing.T, terminationChar, layout string) (p *HIDProcesso
 
 // typeKeys feeds each key as a press report followed by a release report,
 // the way real scanners emit their reports.
-func typeKeys(p *HIDProcessor, modifier byte, keys ...byte) {
+func typeKeys(p Protocol, modifier byte, keys ...byte) {
 	for _, key := range keys {
 		p.ProcessData(report(modifier, key))
 		p.ProcessData(releaseReport)

@@ -14,7 +14,7 @@ func testIdent() config.ScannerIdentification {
 }
 
 func TestNewBarcodeScanner(t *testing.T) {
-	s := NewBarcodeScanner(testIdent(), "enter", "us", testLogger())
+	s := NewBarcodeScanner(testIdent(), "keyboard", "enter", "us", testLogger())
 
 	if s.IsConnected() {
 		t.Error("expected scanner to start disconnected")
@@ -28,7 +28,7 @@ func TestNewBarcodeScanner(t *testing.T) {
 }
 
 func TestBarcodeScanner_SetReconnectDelay(t *testing.T) {
-	s := NewBarcodeScanner(testIdent(), "enter", "us", testLogger())
+	s := NewBarcodeScanner(testIdent(), "keyboard", "enter", "us", testLogger())
 
 	s.SetReconnectDelay(7 * time.Second)
 	if s.getReconnectDelay() != 7*time.Second {
@@ -37,7 +37,7 @@ func TestBarcodeScanner_SetReconnectDelay(t *testing.T) {
 }
 
 func TestBarcodeScanner_ScanCallbackWiring(t *testing.T) {
-	s := NewBarcodeScanner(testIdent(), "enter", "us", testLogger())
+	s := NewBarcodeScanner(testIdent(), "keyboard", "enter", "us", testLogger())
 
 	var scanned []string
 	s.SetOnScanCallback(func(barcode string) {
@@ -46,8 +46,8 @@ func TestBarcodeScanner_ScanCallbackWiring(t *testing.T) {
 
 	// Feed reports directly into the processor to verify the wiring from
 	// processor to scanner callback without hardware.
-	typeKeys(s.hidProcessor, 0, 0x04, 0x05)
-	s.hidProcessor.ProcessData(report(0, hidKeyEnter))
+	typeKeys(s.protocol, 0, 0x04, 0x05)
+	s.protocol.ProcessData(report(0, hidKeyEnter))
 
 	if len(scanned) != 1 || scanned[0] != barcodeAB {
 		t.Fatalf("expected scan 'ab' through scanner callback, got %v", scanned)
@@ -55,7 +55,7 @@ func TestBarcodeScanner_ScanCallbackWiring(t *testing.T) {
 }
 
 func TestBarcodeScanner_StopIsIdempotent(t *testing.T) {
-	s := NewBarcodeScanner(testIdent(), "enter", "us", testLogger())
+	s := NewBarcodeScanner(testIdent(), "keyboard", "enter", "us", testLogger())
 
 	if err := s.Start(); err != nil {
 		t.Fatalf("Start() error: %v", err)

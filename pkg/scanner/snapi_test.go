@@ -48,14 +48,15 @@ func TestSNAPIProcessor(t *testing.T) {
 
 // The bytes Zebra's own software sends a DS9208, recorded with usbmon.
 func TestSNAPIMessages(t *testing.T) {
+	p := NewSNAPIProcessor(testLogger())
 	want := append([]byte{0x0d, 0x40, 0, 8, 0, 8, 5, 0, 0x17, 0x70, 0x58, 0x15}, make([]byte, 20)...)
-	if got := snapiBeepCommand(BeepSlowWarble); !bytes.Equal(got, want) {
+	if got := p.SignalReport(SignalOffline); !bytes.Equal(got, want) {
 		t.Errorf("beep: got % x, want % x", got, want)
 	}
-	if got := snapiAck([]byte{0x27, 0, 4}); !bytes.Equal(got, []byte{1, 0x27, 1, 0}) {
+	if got := p.Ack([]byte{0x27, 0, 4}); !bytes.Equal(got, []byte{1, 0x27, 1, 0}) {
 		t.Errorf("ack: got % x", got)
 	}
-	if got := snapiAck([]byte{0x21, 0x0d, 1, 0}); got != nil {
+	if got := p.Ack([]byte{0x21, 0x0d, 1, 0}); got != nil {
 		t.Errorf("a status must not be acknowledged, got % x", got)
 	}
 }
