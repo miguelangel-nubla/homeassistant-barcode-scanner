@@ -151,3 +151,36 @@ func TestFeedbackEntity(t *testing.T) {
 		t.Errorf("expected a notify entity with topic %s, got %q", topic, message.Payload)
 	}
 }
+
+func TestHomeAssistantDown(t *testing.T) {
+	const statusTopic = "homeassistant/status"
+	publish := func(integration *Integration) error { return integration.PublishBarcode("front_desk", "123", 1) }
+
+	integration, publisher := newTestIntegration(t)
+	integration.handleConnect()
+	if publisher.subscriptions[statusTopic] != nil {
+		t.Error("expected no status subscription without feedback")
+	}
+
+	integration.scannerConfigs["front_desk"].FeedbackTimeout = time.Second
+	integration.handleConnect()
+	status := publisher.subscriptions[statusTopic]
+	if err := publish(integration); err != nil {
+		t.Errorf("unknown status must count as running: %v", err)
+	}
+
+	status("offline")
+	if publish(integration) == nil {
+		t.Error("expected an error with Home Assistant down")
+	}
+	status("online")
+	if err := publish(integration); err != nil {
+		t.Errorf("after coming back: %v", err)
+	}
+
+	status("offline")
+	integration.handleConnect()
+	if err := publish(integration); err != nil {
+		t.Errorf("a reconnection must forget the status: %v", err)
+	}
+}

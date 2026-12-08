@@ -271,12 +271,14 @@ A scanner with `protocol: snapi` and a `feedback_timeout` beeps the result of ea
 |---|---|
 | Low-high, two tones | Home Assistant answered `ok` |
 | Two long low beeps | Home Assistant answered `error` |
-| Slow warble | Offline: the scan could not be sent, or no answer within `feedback_timeout` |
+| Slow warble | Offline: the scan could not be sent, Home Assistant is down, or no answer within `feedback_timeout` |
 
 The scanner's own beep when it reads a barcode is a setting of the scanner and stays as it is.
 Automations answer by sending `ok <scan_id>` or `error <scan_id>` to the scanner's notify entity.
 `scan_id` is an attribute of the scan event: the time of the scan in milliseconds, so a scan that
-arrives after the offline sound can be dropped instead of being done twice:
+arrives after the offline sound can be dropped instead of being done twice. Home Assistant being
+down is known from its messages in `<discovery_prefix>/status`, which the MQTT user must be able to
+read; without them the offline sound comes after `feedback_timeout`:
 
 ```yaml
 triggers:

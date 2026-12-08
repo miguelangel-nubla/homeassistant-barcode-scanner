@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/karalabe/hid"
 	"github.com/sirupsen/logrus"
@@ -79,6 +80,10 @@ type Integration struct {
 	scanners       map[string]*ScannerDevice
 	scannerConfigs map[string]*config.ScannerConfig
 	onFeedback     func(scannerID, message string)
+
+	// stopped is set while Home Assistant is known to be down. Not under mu:
+	// messages arrive while handleConnect holds it.
+	stopped atomic.Bool
 }
 
 type ScannerDevice struct {
@@ -350,6 +355,11 @@ func (integration *Integration) PublishBarcode(scannerID, barcode string, scanID
 		return fmt.Errorf("MQTT not connected")
 	}
 
+	// The person hears that it wasn't done, so it must not be.
+	if integration.hasFeedback(scannerID) && integration.stopped.Load() {
+		return fmt.Errorf("home assistant is down")
+	}
+
 	return integration.publishScanEvent(scannerID, barcode, scanID)
 }
 
@@ -406,6 +416,8 @@ func (integration *Integration) handleConnect() {
 		}
 	}
 
+	integration.watchHomeAssistant()
+
 	// Scanners may have been plugged or unplugged while MQTT was down, or while
 	// this program was not running: replace whatever the broker has retained.
 	for scannerID := range integration.scannerConfigs {
@@ -428,6 +440,27 @@ func (integration *Integration) handleConnect() {
 	}
 
 	integration.bridgeEntities.publishAllStates()
+}
+
+// watchHomeAssistant follows Home Assistant's own status messages, for
+// scanners with feedback. Until one arrives it counts as running: it may have
+// come back while MQTT was down.
+func (integration *Integration) watchHomeAssistant() {
+	integration.stopped.Store(false)
+
+	for scannerID := range integration.scannerConfigs {
+		if !integration.hasFeedback(scannerID) {
+			continue
+		}
+		err := integration.mqtt.Subscribe(integration.config.DiscoveryPrefix+"/status", func(status string) {
+			integration.logger.Infof("Home Assistant is %s", status)
+			integration.stopped.Store(status == StatusOffline)
+		})
+		if err != nil {
+			integration.logger.WithError(err).Warn("Failed to subscribe to Home Assistant's status")
+		}
+		return
+	}
 }
 
 func (integration *Integration) handleDisconnect() {
