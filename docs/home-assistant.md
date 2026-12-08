@@ -54,12 +54,35 @@ template:
         event_types: "{{ ['scan'] }}"
         icon: mdi:barcode-scan
         attributes:
-          barcode: "{{ trigger.event.data.barcode }}"
-          scan_id: "{{ trigger.event.data.scan_id | int }}"
+          scan: "{{ trigger.event.data }}"
 ```
 
-Home Assistant turns the result of a template that looks like a number into one: in this entity a
-barcode of only digits is a number, unless it starts with a zero. The event itself always has a string.
+The entity's `scan` attribute is the event's data, so the barcode is `scan.barcode`: in a template, `state_attr('event.warehouse_scanner', 'scan').barcode`.
+
+## Keeping the Barcode a String
+
+Home Assistant gives a type to the result of every template. A barcode rendered by itself, `"{{ trigger.event.data.barcode }}"`, stops being the string that was scanned when it looks like something else:
+
+| Scanned | Becomes |
+|---|---|
+| `8410076472946` | The number 8410076472946 |
+| A code of 19 or more digits | A number Home Assistant cannot store: the entity's state or the event is not delivered |
+| `12.50` | 12.5 |
+| ` 123 ` | 123 |
+| `None`, `True`, `1,2`, `{"a": 1}` | Nothing, true, a list, a dictionary |
+
+A code with letters or one that starts with a zero stays as it is. Inside a dictionary a string keeps its type, so pass the barcode in one:
+
+- In an entity, the whole event as one attribute, as above. Not `barcode: "{{ trigger.event.data.barcode }}"`.
+- In an action, the data as one template:
+
+```yaml
+actions:
+  - action: script.handle_barcode
+    data: "{{ {'barcode': trigger.event.data.barcode} }}"
+```
+
+Text around the code (`"Scanned {{ trigger.event.data.barcode }}"`) is always a string.
 
 ## Scan Feedback (Symbol/Zebra scanners in SNAPI mode)
 
