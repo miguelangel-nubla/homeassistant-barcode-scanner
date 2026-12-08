@@ -63,14 +63,14 @@ func (f *Feedback) Offline(scannerID string, scanID uint64) {
 	}
 }
 
-// Answer handles a message from Home Assistant: "ok <scan_id>" or
-// "error <scan_id>". A late answer is played too: it is what really happened.
-func (f *Feedback) Answer(scannerID, message string) {
+// Answer handles a result from Home Assistant: "ok" or "error" for a scan id.
+// A late answer is played too: it is what really happened.
+func (f *Feedback) Answer(scannerID, result, id string) {
 	if _, enabled := f.timeouts[scannerID]; !enabled {
 		return
 	}
 
-	result, id, _ := strings.Cut(strings.TrimSpace(message), " ")
+	result = strings.TrimSpace(result)
 	scanID, err := strconv.ParseUint(strings.TrimSpace(id), 10, 64)
 
 	signal := scanner.SignalOK
@@ -78,7 +78,7 @@ func (f *Feedback) Answer(scannerID, message string) {
 		signal = scanner.SignalError
 	}
 	if err != nil || (result != feedbackOK && result != feedbackError) {
-		f.logger.WithField("scanner_id", scannerID).Warnf("Ignoring unknown feedback %q", message)
+		f.logger.WithField("scanner_id", scannerID).Warnf("Ignoring unknown feedback %q for scan %q", result, id)
 		return
 	}
 

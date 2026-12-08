@@ -118,17 +118,3 @@ func TestServiceManager_Get(t *testing.T) {
 		t.Error("expected nil for unregistered service")
 	}
 }
-
-func TestServiceManager_TypedGetters_NilWhenMissing(t *testing.T) {
-	sm := NewServiceManager(testLogger())
-
-	if sm.GetMQTTClient() != nil {
-		t.Error("expected nil MQTT client when not registered")
-	}
-	if sm.GetHomeAssistantIntegration() != nil {
-		t.Error("expected nil integration when not registered")
-	}
-	if sm.GetScannerManager() != nil {
-		t.Error("expected nil scanner manager when not registered")
-	}
-}

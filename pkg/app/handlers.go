@@ -24,7 +24,6 @@ func NewEventHandlers(logger *logrus.Logger) *EventHandlers {
 }
 
 func (h *EventHandlers) SetupHandlers(
-	services *ServiceManager,
 	haManager *homeassistant.Integration,
 	scannerManager *scanner.ScannerManager,
 	feedbackTimeouts map[string]time.Duration,
@@ -34,7 +33,7 @@ func (h *EventHandlers) SetupHandlers(
 
 	scannerManager.SetOnScanCallback(h.createBarcodeHandler(haManager))
 
-	scannerManager.SetOnConnectionChangeCallback(h.createConnectionHandler(services, haManager))
+	scannerManager.SetOnConnectionChangeCallback(h.createConnectionHandler(scannerManager, haManager))
 }
 
 // nextScanID returns the time in milliseconds, or the next number if taken.
@@ -83,16 +82,11 @@ func (h *EventHandlers) publishScan(
 }
 
 func (h *EventHandlers) createConnectionHandler(
-	services *ServiceManager,
+	scannerManager *scanner.ScannerManager,
 	haManager *homeassistant.Integration,
 ) func(string, bool) {
 	return func(scannerID string, connected bool) {
 		logger := h.logger.WithField("scanner_id", scannerID)
-		scannerManager := services.GetScannerManager()
-		if scannerManager == nil {
-			logger.Error("Scanner manager service not available in connection handler")
-			return
-		}
 
 		if connected {
 			scannerInstance := scannerManager.GetScanner(scannerID)
@@ -107,7 +101,6 @@ func (h *EventHandlers) createConnectionHandler(
 						"serial":       deviceInfo.Serial,
 					}
 					logger.WithFields(fields).Info("Scanner device detected")
-					haManager.SetScannerDeviceInfo(scannerID, deviceInfo)
 				} else {
 					logger.Warn("Scanner connected but device info unavailable")
 				}

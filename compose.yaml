@@ -1,8 +1,12 @@
 services:
   barcode-scanner:
-    build: .
+    image: ghcr.io/miguelangel-nubla/homeassistant-barcode-scanner:latest
+    build: . # only for "docker compose up --build" in a clone of the repository
     container_name: ha-barcode-scanner
     privileged: true
+    # Home Assistant connects to port 6056; host networking also lets it find
+    # the bridge by mDNS
+    network_mode: host
     volumes:
       - ./config.yaml:/config.yaml
     restart: unless-stopped

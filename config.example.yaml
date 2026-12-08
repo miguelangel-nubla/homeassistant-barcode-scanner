@@ -1,32 +1,22 @@
 # Home Assistant Barcode Scanner - Configuration Example
 
-# MQTT broker configuration
-mqtt:
-  # MQTT broker URL with protocol (required)
-  # Supported protocols: mqtt://, mqtts://, ws://, wss://
-  # Examples:
-  #   mqtt://homeassistant.local:1883    (standard MQTT)
-  #   mqtts://homeassistant.local:8883   (MQTT over SSL/TLS)
-  #   ws://homeassistant.local:1883      (MQTT over WebSocket)
-  #   wss://homeassistant.local:8883     (MQTT over Secure WebSocket)
-  broker_url: "mqtt://homeassistant.local:1883"
+# Connection from Home Assistant: its ESPHome integration connects to this
+# program as it does to an ESPHome device
+esphome:
+  # Encryption key (required): 32 random bytes in base64, as on ESPHome devices.
+  # Make one with: openssl rand -base64 32
+  # Home Assistant asks for it when the device is added.
+  encryption_key: "REPLACE_ME"
+  # Or a file with the key, to keep it out of this one
+  # encryption_key_file: /run/secrets/barcode-scanner-key
 
-  # MQTT client ID
-  client_id: "ha-barcode-bridge"
+  # Port Home Assistant connects to. Not ESPHome's usual 6053, which an ESPHome
+  # device on the same machine (a voice assistant, for one) would have.
+  port: 6056
 
-  # MQTT authentication (optional)
-  username: "mqtt_user"
-  password: "mqtt_password"
-
-  # MQTT QoS level: 0, 1, or 2
-  qos: 1
-
-  # Keep alive interval in seconds
-  keep_alive: 60
-
-  # Skip TLS certificate verification for mqtts:// and wss:// connections
-  # WARNING: Only use this for testing with self-signed certificates
-  insecure_skip_verify: false
+  # Announce this program by mDNS for Home Assistant to find it. Without it
+  # (or in Docker without host networking) add the device by address.
+  mdns: true
 
 # Configure multiple barcode scanners
 scanners:
@@ -58,7 +48,7 @@ scanners:
       vendor_id: 0x60e
       product_id: 0x16c7
       # Note: Each scanner needs a unique configured ID (checkout_scanner_2)
-      # MQTT topics are generated from this ID, not from hardware serials
+      # Scan events carry this ID, not the hardware serial
     keyboard:
       layout: "es" # Spanish keyboard layout example
       termination_char: "enter" # "enter", "tab", or "none" for auto-timeout
@@ -76,11 +66,8 @@ scanners:
 
 # Home Assistant integration configuration
 homeassistant:
-  # MQTT discovery prefix
-  discovery_prefix: "homeassistant"
-
-  # Unique instance identifier (optional - uses hostname if not specified)
-  # Use this when running multiple instances of this application
+  # Name of this instance in Home Assistant (optional - uses hostname if not
+  # specified). Home Assistant knows the device by it: changing it makes a new one.
   instance_id: "workstation"
 
 # Logging configuration

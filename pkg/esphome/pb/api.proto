@@ -1,0 +1,163 @@
+// The part of the ESPHome native API this program speaks. Copied from
+// esphome/components/api/api.proto of ESPHome 2026.11.2 with the same names
+// and field numbers, without the options only its C++ generator reads.
+//
+// Regenerate with: make proto
+syntax = "proto3";
+
+package esphome;
+
+option go_package = "github.com/miguelangel-nubla/homeassistant-barcode-scanner/pkg/esphome/pb";
+
+// id 1
+message HelloRequest {
+  string client_info = 1;
+  uint32 api_version_major = 2;
+  uint32 api_version_minor = 3;
+}
+
+// id 2
+message HelloResponse {
+  uint32 api_version_major = 1;
+  uint32 api_version_minor = 2;
+  string server_info = 3;
+  string name = 4;
+}
+
+// id 3, sent only by old clients
+message AuthenticationRequest {
+  string password = 1;
+}
+
+// id 4
+message AuthenticationResponse {
+  bool invalid_password = 1;
+}
+
+// id 5
+message DisconnectRequest {}
+
+// id 6
+message DisconnectResponse {}
+
+// id 7
+message PingRequest {}
+
+// id 8
+message PingResponse {}
+
+// id 9
+message DeviceInfoRequest {}
+
+message DeviceInfo {
+  uint32 device_id = 1;
+  string name = 2;
+  uint32 area_id = 3;
+}
+
+// id 10
+message DeviceInfoResponse {
+  string name = 2;
+  string mac_address = 3;
+  string esphome_version = 4;
+  string compilation_time = 5;
+  string model = 6;
+  string project_name = 8;
+  string project_version = 9;
+  string manufacturer = 12;
+  string friendly_name = 13;
+  bool api_encryption_supported = 19;
+  repeated DeviceInfo devices = 20;
+}
+
+// id 11
+message ListEntitiesRequest {}
+
+// id 19
+message ListEntitiesDoneResponse {}
+
+// id 20
+message SubscribeStatesRequest {}
+
+enum EntityCategory {
+  ENTITY_CATEGORY_NONE = 0;
+  ENTITY_CATEGORY_CONFIG = 1;
+  ENTITY_CATEGORY_DIAGNOSTIC = 2;
+}
+
+// id 12
+message ListEntitiesBinarySensorResponse {
+  string object_id = 1;
+  fixed32 key = 2;
+  string name = 3;
+  string device_class = 5;
+  bool is_status_binary_sensor = 6;
+  bool disabled_by_default = 7;
+  string icon = 8;
+  EntityCategory entity_category = 9;
+  uint32 device_id = 10;
+}
+
+// id 21
+message BinarySensorStateResponse {
+  fixed32 key = 1;
+  bool state = 2;
+  bool missing_state = 3;
+  uint32 device_id = 4;
+}
+
+// id 34
+message SubscribeHomeassistantServicesRequest {}
+
+message HomeassistantServiceMap {
+  string key = 1;
+  string value = 2;
+}
+
+// id 35
+message HomeassistantActionRequest {
+  string service = 1;
+  repeated HomeassistantServiceMap data = 2;
+  repeated HomeassistantServiceMap data_template = 3;
+  repeated HomeassistantServiceMap variables = 4;
+  bool is_event = 5;
+}
+
+enum ServiceArgType {
+  SERVICE_ARG_TYPE_BOOL = 0;
+  SERVICE_ARG_TYPE_INT = 1;
+  SERVICE_ARG_TYPE_FLOAT = 2;
+  SERVICE_ARG_TYPE_STRING = 3;
+}
+
+message ListEntitiesServicesArgument {
+  string name = 1;
+  ServiceArgType type = 2;
+}
+
+// id 41
+message ListEntitiesServicesResponse {
+  string name = 1;
+  fixed32 key = 2;
+  repeated ListEntitiesServicesArgument args = 3;
+}
+
+message ExecuteServiceArgument {
+  bool bool_ = 1;
+  int32 legacy_int = 2;
+  float float_ = 3;
+  string string_ = 4;
+  sint32 int_ = 5;
+}
+
+// id 42
+message ExecuteServiceRequest {
+  fixed32 key = 1;
+  repeated ExecuteServiceArgument args = 2;
+}
+
+// id 149, asked by clients of API 1.15 and later
+message DeviceCapabilitiesRequest {}
+
+// id 150. All of them are optional features this program does not have.
+message DeviceCapabilitiesResponse {}

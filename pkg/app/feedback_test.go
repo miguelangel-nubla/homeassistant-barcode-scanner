@@ -19,22 +19,22 @@ func TestFeedback(t *testing.T) {
 		run  func(f *Feedback)
 		want []scanner.Signal
 	}{
-		{"ok", func(f *Feedback) { f.Expect(gun, 1); f.Answer(gun, "ok 1") }, []scanner.Signal{scanner.SignalOK}},
-		{"error", func(f *Feedback) { f.Expect(gun, 1); f.Answer(gun, "error 1") }, []scanner.Signal{scanner.SignalError}},
+		{"ok", func(f *Feedback) { f.Expect(gun, 1); f.Answer(gun, "ok", "1") }, []scanner.Signal{scanner.SignalOK}},
+		{"error", func(f *Feedback) { f.Expect(gun, 1); f.Answer(gun, "error", "1") }, []scanner.Signal{scanner.SignalError}},
 		{"no answer", func(f *Feedback) { f.Expect(gun, 1) }, []scanner.Signal{scanner.SignalOffline}},
 		{"offline plays once", func(f *Feedback) { f.Expect(gun, 1); f.Offline(gun, 1) }, []scanner.Signal{scanner.SignalOffline}},
 		{
 			"answers only its scan",
-			func(f *Feedback) { f.Expect(gun, 1); f.Expect(gun, 2); f.Answer(gun, "ok 2") },
+			func(f *Feedback) { f.Expect(gun, 1); f.Expect(gun, 2); f.Answer(gun, "ok", "2") },
 			[]scanner.Signal{scanner.SignalOK, scanner.SignalOffline},
 		},
 		{
 			"late answer",
-			func(f *Feedback) { f.Expect(gun, 1); time.Sleep(7 * time.Second); f.Answer(gun, "ok 1") },
+			func(f *Feedback) { f.Expect(gun, 1); time.Sleep(7 * time.Second); f.Answer(gun, "ok", "1") },
 			[]scanner.Signal{scanner.SignalOffline, scanner.SignalOK},
 		},
-		{"unknown messages", func(f *Feedback) { f.Answer(gun, "ok"); f.Answer(gun, "hello 1") }, nil},
-		{"scanner without feedback", func(f *Feedback) { f.Expect("other", 1); f.Answer("other", "ok 1") }, nil},
+		{"unknown messages", func(f *Feedback) { f.Answer(gun, "ok", ""); f.Answer(gun, "hello", "1") }, nil},
+		{"scanner without feedback", func(f *Feedback) { f.Expect("other", 1); f.Answer("other", "ok", "1") }, nil},
 	}
 
 	for _, tt := range tests {

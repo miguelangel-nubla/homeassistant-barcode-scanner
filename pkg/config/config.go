@@ -1,23 +1,23 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"maps"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/miguelangel-nubla/homeassistant-barcode-scanner/pkg/esphome"
 	"github.com/miguelangel-nubla/homeassistant-barcode-scanner/pkg/layouts"
 	"gopkg.in/yaml.v3"
 )
 
 const (
-	DefaultQoS            = byte(1)
-	DefaultKeepAlive      = 60
-	DefaultBrokerURL      = "mqtt://localhost:1883"
-	DefaultClientID       = "ha-barcode-bridge"
+	// DefaultPort is not ESPHome's own 6053: ESPHome devices on the same machine
+	// (voice assistants and the like) have that one.
+	DefaultPort           = 6056
 	DefaultKeyboardLayout = layouts.Fallback
 
 	ProtocolKeyboard = "keyboard"
@@ -32,30 +32,33 @@ var protocols = map[string]struct{ feedback bool }{
 }
 
 type Config struct {
-	MQTT          MQTTConfig               `yaml:"mqtt"`
+	ESPHome       ESPHomeConfig            `yaml:"esphome"`
 	Scanners      map[string]ScannerConfig `yaml:"scanners"`
 	HomeAssistant HomeAssistantConfig      `yaml:"homeassistant"`
 	Logging       LoggingConfig            `yaml:"logging"`
+
+	// OldMQTT is the connection before 2.0. Refused, to say what replaces it.
+	OldMQTT *yaml.Node `yaml:"mqtt,omitempty"`
 }
 
-type MQTTConfig struct {
-	BrokerURL string `yaml:"broker_url"`
-	Username  string `yaml:"username,omitempty"`
-	Password  string `yaml:"password,omitempty"`
-	ClientID  string `yaml:"client_id"`
-	// QoS is a pointer so an explicit `qos: 0` can be distinguished from an
-	// absent key (which defaults to 1).
-	QoS                *byte `yaml:"qos"`
-	KeepAlive          int   `yaml:"keep_alive"`
-	InsecureSkipVerify bool  `yaml:"insecure_skip_verify"`
+// ESPHomeConfig is about the ESPHome API server Home Assistant connects to.
+type ESPHomeConfig struct {
+	Port int `yaml:"port"`
+	// EncryptionKey is 32 random bytes in base64, as on ESPHome devices.
+	EncryptionKey string `yaml:"encryption_key"`
+	// EncryptionKeyFile is a file with the key, instead of EncryptionKey.
+	EncryptionKeyFile string `yaml:"encryption_key_file"`
+	// MDNS announces the server for Home Assistant to find it. On by default.
+	MDNS *bool `yaml:"mdns"`
 }
 
-// GetQoS returns the configured QoS level, defaulting to 1 when unset.
-func (m *MQTTConfig) GetQoS() byte {
-	if m.QoS == nil {
-		return DefaultQoS
+// Key returns the decoded encryption key.
+func (e *ESPHomeConfig) Key() ([]byte, error) {
+	key, err := base64.StdEncoding.DecodeString(e.EncryptionKey)
+	if err != nil || len(key) != 32 {
+		return nil, fmt.Errorf("esphome.encryption_key must be 32 bytes in base64 (make one with: openssl rand -base64 32)")
 	}
-	return *m.QoS
+	return key, nil
 }
 
 type ScannerIdentification struct {
@@ -95,17 +98,13 @@ type OldKeyboardConfig struct {
 }
 
 type HomeAssistantConfig struct {
-	DiscoveryPrefix string `yaml:"discovery_prefix"`
-	InstanceID      string `yaml:"instance_id,omitempty"` // Unique identifier for this instance
+	// InstanceID names this instance in Home Assistant. The hostname by default.
+	InstanceID string `yaml:"instance_id,omitempty"`
 }
 
 type LoggingConfig struct {
 	Level  string `yaml:"level"`
 	Format string `yaml:"format"`
-}
-
-func (m *MQTTConfig) IsSecure() bool {
-	return strings.HasPrefix(m.BrokerURL, "mqtts://") || strings.HasPrefix(m.BrokerURL, "wss://")
 }
 
 func LoadConfig(configPath string) (*Config, error) {
@@ -129,31 +128,18 @@ func LoadConfig(configPath string) (*Config, error) {
 }
 
 func (c *Config) setDefaults() {
-	c.setMQTTDefaults()
-	c.setHomeAssistantDefaults()
+	c.setESPHomeDefaults()
 	c.setLoggingDefaults()
 	c.normalizeScanners()
 }
 
-func (c *Config) setMQTTDefaults() {
-	if c.MQTT.BrokerURL == "" {
-		c.MQTT.BrokerURL = DefaultBrokerURL
+func (c *Config) setESPHomeDefaults() {
+	if c.ESPHome.Port == 0 {
+		c.ESPHome.Port = DefaultPort
 	}
-	if c.MQTT.ClientID == "" {
-		c.MQTT.ClientID = DefaultClientID
-	}
-	if c.MQTT.QoS == nil {
-		qos := DefaultQoS
-		c.MQTT.QoS = &qos
-	}
-	if c.MQTT.KeepAlive == 0 {
-		c.MQTT.KeepAlive = DefaultKeepAlive
-	}
-}
-
-func (c *Config) setHomeAssistantDefaults() {
-	if c.HomeAssistant.DiscoveryPrefix == "" {
-		c.HomeAssistant.DiscoveryPrefix = "homeassistant"
+	if c.ESPHome.MDNS == nil {
+		enabled := true
+		c.ESPHome.MDNS = &enabled
 	}
 }
 
@@ -198,7 +184,7 @@ func (s *ScannerConfig) normalizeKeyboard() {
 }
 
 func (c *Config) validate() error {
-	if err := c.validateMQTT(); err != nil {
+	if err := c.validateESPHome(); err != nil {
 		return err
 	}
 	if err := c.validateScanners(); err != nil {
@@ -210,33 +196,29 @@ func (c *Config) validate() error {
 	return c.validateLogging()
 }
 
-func (c *Config) validateMQTT() error {
-	if c.MQTT.BrokerURL == "" {
-		return fmt.Errorf("mqtt.broker_url is required")
+func (c *Config) validateESPHome() error {
+	if c.OldMQTT != nil {
+		return fmt.Errorf("the mqtt section is gone: since 2.0 Home Assistant connects to this program " +
+			"with its ESPHome integration, see the esphome section in the README")
 	}
-
-	if _, err := url.Parse(c.MQTT.BrokerURL); err != nil {
-		return fmt.Errorf("invalid mqtt.broker_url '%s': %w", c.MQTT.BrokerURL, err)
+	if c.ESPHome.Port < 1 || c.ESPHome.Port > 65535 {
+		return fmt.Errorf("esphome.port must be between 1 and 65535 (got %d)", c.ESPHome.Port)
 	}
-
-	validSchemes := []string{"mqtt://", "mqtts://", "ws://", "wss://"}
-	for _, scheme := range validSchemes {
-		if strings.HasPrefix(c.MQTT.BrokerURL, scheme) {
-			return c.validateMQTTParams()
+	if c.ESPHome.EncryptionKeyFile != "" {
+		if c.ESPHome.EncryptionKey != "" {
+			return fmt.Errorf("esphome.encryption_key and esphome.encryption_key_file are one or the other")
 		}
+		key, err := os.ReadFile(c.ESPHome.EncryptionKeyFile)
+		if err != nil {
+			return fmt.Errorf("esphome.encryption_key_file: %w", err)
+		}
+		c.ESPHome.EncryptionKey = strings.TrimSpace(string(key))
 	}
-
-	return fmt.Errorf("mqtt.broker_url '%s' must use one of: %s", c.MQTT.BrokerURL, strings.Join(validSchemes, ", "))
-}
-
-func (c *Config) validateMQTTParams() error {
-	if c.MQTT.GetQoS() > 2 {
-		return fmt.Errorf("mqtt.qos must be 0, 1, or 2 (got %d)", c.MQTT.GetQoS())
+	if c.ESPHome.EncryptionKey == "" {
+		return fmt.Errorf("esphome.encryption_key is required (make one with: openssl rand -base64 32)")
 	}
-	if c.MQTT.KeepAlive < 10 {
-		return fmt.Errorf("mqtt.keep_alive must be at least 10 seconds (got %d)", c.MQTT.KeepAlive)
-	}
-	return nil
+	_, err := c.ESPHome.Key()
+	return err
 }
 
 func (c *Config) validateScanners() error {
@@ -311,16 +293,15 @@ func (k *KeyboardConfig) validate(id string) error {
 }
 
 func (c *Config) validateHomeAssistant() error {
-	if c.HomeAssistant.DiscoveryPrefix == "" {
-		return fmt.Errorf("homeassistant.discovery_prefix is required")
-	}
-
 	if c.HomeAssistant.InstanceID == "" {
 		hostname, err := os.Hostname()
 		if err != nil {
 			return fmt.Errorf("failed to get hostname for instance_id: %w", err)
 		}
 		c.HomeAssistant.InstanceID = hostname
+	}
+	if esphome.NodeName(c.HomeAssistant.InstanceID) == "" {
+		return fmt.Errorf("homeassistant.instance_id '%s' needs a letter or a digit", c.HomeAssistant.InstanceID)
 	}
 
 	return nil

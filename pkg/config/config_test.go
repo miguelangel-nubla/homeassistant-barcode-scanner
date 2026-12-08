@@ -7,7 +7,11 @@ import (
 	"testing"
 )
 
+const testKey = "px7tsbK3C7bpXHr2OevEV2ZMg/FrNBw2+O2pNPbedtA="
+
 const minimalScannerYAML = `
+esphome:
+  encryption_key: "` + testKey + `"
 scanners:
   test_scanner:
     name: "Test Scanner"
@@ -40,20 +44,14 @@ func mustLoadConfig(t *testing.T, content string) *Config {
 func TestLoadConfig_Defaults(t *testing.T) {
 	cfg := mustLoadConfig(t, minimalScannerYAML)
 
-	if cfg.MQTT.BrokerURL != DefaultBrokerURL {
-		t.Errorf("expected default broker URL %q, got %q", DefaultBrokerURL, cfg.MQTT.BrokerURL)
+	if cfg.ESPHome.Port != DefaultPort {
+		t.Errorf("expected default port %d, got %d", DefaultPort, cfg.ESPHome.Port)
 	}
-	if cfg.MQTT.ClientID != DefaultClientID {
-		t.Errorf("expected default client ID %q, got %q", DefaultClientID, cfg.MQTT.ClientID)
+	if cfg.ESPHome.MDNS == nil || !*cfg.ESPHome.MDNS {
+		t.Error("expected mDNS to be on by default")
 	}
-	if cfg.MQTT.GetQoS() != DefaultQoS {
-		t.Errorf("expected default QoS %d, got %d", DefaultQoS, cfg.MQTT.GetQoS())
-	}
-	if cfg.MQTT.KeepAlive != DefaultKeepAlive {
-		t.Errorf("expected default keep alive %d, got %d", DefaultKeepAlive, cfg.MQTT.KeepAlive)
-	}
-	if cfg.HomeAssistant.DiscoveryPrefix != "homeassistant" {
-		t.Errorf("expected default discovery prefix 'homeassistant', got %q", cfg.HomeAssistant.DiscoveryPrefix)
+	if key, err := cfg.ESPHome.Key(); err != nil || len(key) != 32 {
+		t.Errorf("expected a 32 byte key, got %d bytes, error %v", len(key), err)
 	}
 	if cfg.HomeAssistant.InstanceID == "" {
 		t.Error("expected instance ID to default to hostname")
@@ -63,25 +61,52 @@ func TestLoadConfig_Defaults(t *testing.T) {
 	}
 }
 
-func TestLoadConfig_ExplicitQoSZeroIsPreserved(t *testing.T) {
-	cfg := mustLoadConfig(t, `
-mqtt:
-  qos: 0
-`+minimalScannerYAML)
+func TestLoadConfig_ESPHome(t *testing.T) {
+	const scanners = "scanners:\n  gun:\n    identification: {vendor_id: 1, product_id: 2}\n" +
+		"    keyboard: {termination_char: enter}\n"
+	tests := []struct {
+		name    string
+		config  string
+		wantErr string
+	}{
+		{"no key", "", "encryption_key is required"},
+		{"short key", "esphome: {encryption_key: aGVsbG8=}\n", "32 bytes"},
+		{"not base64", "esphome: {encryption_key: '!'}\n", "32 bytes"},
+		{"bad port", "esphome: {port: 70000, encryption_key: " + testKey + "}\n", "esphome.port"},
+		{"instance id without a name", "homeassistant: {instance_id: '___'}\nesphome: {encryption_key: " + testKey + "}\n", "instance_id"},
+		{"old mqtt section", "mqtt: {broker_url: 'mqtt://localhost'}\n", "mqtt section is gone"},
+	}
 
-	if cfg.MQTT.GetQoS() != 0 {
-		t.Errorf("expected explicit QoS 0 to be preserved, got %d", cfg.MQTT.GetQoS())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := loadConfigFromString(t, tt.config+scanners)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("expected error with %q, got %v", tt.wantErr, err)
+			}
+		})
 	}
 }
 
-func TestLoadConfig_InvalidQoSRejected(t *testing.T) {
-	_, err := loadConfigFromString(t, `
-mqtt:
-  qos: 3
-`+minimalScannerYAML)
+func TestLoadConfig_EncryptionKeyFile(t *testing.T) {
+	const scanners = "scanners:\n  gun:\n    identification: {vendor_id: 1, product_id: 2}\n" +
+		"    keyboard: {termination_char: enter}\n"
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, []byte(testKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
-	if err == nil || !strings.Contains(err.Error(), "qos") {
-		t.Errorf("expected QoS validation error, got: %v", err)
+	cfg := mustLoadConfig(t, "esphome: {encryption_key_file: "+keyFile+"}\n"+scanners)
+	if cfg.ESPHome.EncryptionKey != testKey {
+		t.Errorf("expected the key of the file, got %q", cfg.ESPHome.EncryptionKey)
+	}
+
+	for config, wantErr := range map[string]string{
+		"esphome: {encryption_key_file: " + keyFile + ", encryption_key: " + testKey + "}\n": "one or the other",
+		"esphome: {encryption_key_file: " + keyFile + ".missing}\n":                          "encryption_key_file",
+	} {
+		if _, err := loadConfigFromString(t, config+scanners); err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("expected error with %q, got %v", wantErr, err)
+		}
 	}
 }
 
@@ -106,6 +131,7 @@ func TestLoadConfig_KeyboardLayoutDefaultIsPersisted(t *testing.T) {
 
 func TestLoadConfig_ScannerOptionsAreNormalized(t *testing.T) {
 	cfg := mustLoadConfig(t, `
+esphome: {encryption_key: "`+testKey+`"}
 scanners:
   test_scanner:
     identification:
@@ -126,6 +152,7 @@ scanners:
 
 func TestLoadConfig_UnknownKeyboardLayoutRejected(t *testing.T) {
 	_, err := loadConfigFromString(t, `
+esphome: {encryption_key: "`+testKey+`"}
 scanners:
   test_scanner:
     identification:
@@ -142,23 +169,12 @@ scanners:
 
 func TestLoadConfig_NoScannersRejected(t *testing.T) {
 	_, err := loadConfigFromString(t, `
-mqtt:
-  broker_url: "mqtt://localhost:1883"
+esphome:
+  encryption_key: "`+testKey+`"
 `)
 
 	if err == nil || !strings.Contains(err.Error(), "scanner") {
 		t.Errorf("expected error for missing scanners, got: %v", err)
-	}
-}
-
-func TestLoadConfig_InvalidBrokerSchemeRejected(t *testing.T) {
-	_, err := loadConfigFromString(t, `
-mqtt:
-  broker_url: "http://localhost:1883"
-`+minimalScannerYAML)
-
-	if err == nil || !strings.Contains(err.Error(), "broker_url") {
-		t.Errorf("expected broker URL validation error, got: %v", err)
 	}
 }
 
@@ -173,19 +189,6 @@ func TestLoadConfig_MalformedYAML(t *testing.T) {
 	_, err := loadConfigFromString(t, "scanners: [not: valid")
 	if err == nil {
 		t.Error("expected error for malformed YAML")
-	}
-}
-
-func TestMQTTConfig_GetQoS_NilDefaults(t *testing.T) {
-	cfg := &MQTTConfig{}
-	if cfg.GetQoS() != DefaultQoS {
-		t.Errorf("expected nil QoS to default to %d, got %d", DefaultQoS, cfg.GetQoS())
-	}
-
-	zero := byte(0)
-	cfg.QoS = &zero
-	if cfg.GetQoS() != 0 {
-		t.Errorf("expected explicit QoS 0, got %d", cfg.GetQoS())
 	}
 }
 
@@ -253,28 +256,6 @@ func TestValidateScannerIdentification(t *testing.T) {
 	}
 }
 
-func TestMQTTConfig_IsSecure(t *testing.T) {
-	tests := []struct {
-		brokerURL string
-		expected  bool
-	}{
-		{"mqtt://localhost:1883", false},
-		{"mqtts://localhost:8883", true},
-		{"ws://localhost:9001", false},
-		{"wss://localhost:9002", true},
-		{"tcp://localhost:1883", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.brokerURL, func(t *testing.T) {
-			config := &MQTTConfig{BrokerURL: tt.brokerURL}
-			if got := config.IsSecure(); got != tt.expected {
-				t.Errorf("IsSecure() = %v, expected %v for URL %s", got, tt.expected, tt.brokerURL)
-			}
-		})
-	}
-}
-
 func TestLoadConfig_InvalidLoggingRejected(t *testing.T) {
 	_, err := loadConfigFromString(t, `
 logging:
@@ -287,7 +268,7 @@ logging:
 }
 
 func TestLoadConfig_ProtocolOptions(t *testing.T) {
-	const head = "scanners:\n  gun:\n    identification: {vendor_id: 1, product_id: 2}\n"
+	const head = "esphome: {encryption_key: " + testKey + "}\nscanners:\n  gun:\n    identification: {vendor_id: 1, product_id: 2}\n"
 	tests := []struct {
 		name    string
 		options string
