@@ -261,7 +261,7 @@ A scanner with `protocol: snapi` and a `feedback_timeout` beeps the result of ea
 
 | Sound | Meaning |
 |---|---|
-| One short high beep | Home Assistant answered `ok` |
+| Low-high, two tones | Home Assistant answered `ok` |
 | Two long low beeps | Home Assistant answered `error` |
 | Slow warble | Offline: the scan could not be sent, or no answer within `feedback_timeout` |
 

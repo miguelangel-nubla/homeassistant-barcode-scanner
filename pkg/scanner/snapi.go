@@ -26,7 +26,7 @@ const (
 type Beep byte
 
 const (
-	BeepShortHigh  Beep = 0
+	BeepLowHigh    Beep = 23
 	BeepTwoLongLow Beep = 16
 	BeepSlowWarble Beep = 21
 )

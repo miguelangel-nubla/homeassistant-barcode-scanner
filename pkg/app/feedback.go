@@ -73,7 +73,7 @@ func (f *Feedback) Answer(scannerID, message string) {
 	result, id, _ := strings.Cut(strings.TrimSpace(message), " ")
 	scanID, err := strconv.ParseUint(strings.TrimSpace(id), 10, 64)
 
-	beep := scanner.BeepShortHigh
+	beep := scanner.BeepLowHigh
 	if result == feedbackError {
 		beep = scanner.BeepTwoLongLow
 	}

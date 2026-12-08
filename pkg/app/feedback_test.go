@@ -19,19 +19,19 @@ func TestFeedback(t *testing.T) {
 		run  func(f *Feedback)
 		want []scanner.Beep
 	}{
-		{"ok", func(f *Feedback) { f.Expect(gun, 1); f.Answer(gun, "ok 1") }, []scanner.Beep{scanner.BeepShortHigh}},
+		{"ok", func(f *Feedback) { f.Expect(gun, 1); f.Answer(gun, "ok 1") }, []scanner.Beep{scanner.BeepLowHigh}},
 		{"error", func(f *Feedback) { f.Expect(gun, 1); f.Answer(gun, "error 1") }, []scanner.Beep{scanner.BeepTwoLongLow}},
 		{"no answer", func(f *Feedback) { f.Expect(gun, 1) }, []scanner.Beep{scanner.BeepSlowWarble}},
 		{"offline plays once", func(f *Feedback) { f.Expect(gun, 1); f.Offline(gun, 1) }, []scanner.Beep{scanner.BeepSlowWarble}},
 		{
 			"answers only its scan",
 			func(f *Feedback) { f.Expect(gun, 1); f.Expect(gun, 2); f.Answer(gun, "ok 2") },
-			[]scanner.Beep{scanner.BeepShortHigh, scanner.BeepSlowWarble},
+			[]scanner.Beep{scanner.BeepLowHigh, scanner.BeepSlowWarble},
 		},
 		{
 			"late answer",
 			func(f *Feedback) { f.Expect(gun, 1); time.Sleep(7 * time.Second); f.Answer(gun, "ok 1") },
-			[]scanner.Beep{scanner.BeepSlowWarble, scanner.BeepShortHigh},
+			[]scanner.Beep{scanner.BeepSlowWarble, scanner.BeepLowHigh},
 		},
 		{"unknown messages", func(f *Feedback) { f.Answer(gun, "ok"); f.Answer(gun, "hello 1") }, nil},
 		{"scanner without feedback", func(f *Feedback) { f.Expect("other", 1); f.Answer("other", "ok 1") }, nil},
