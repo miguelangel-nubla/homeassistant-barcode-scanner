@@ -107,7 +107,8 @@ scanners:
       vendor_id: 0x60e    # USB VID (required)
       product_id: 0x16c7  # USB PID (required)
       serial: "ABC123"    # Optional for multiple identical devices
-    termination_char: "enter"  # Scan termination detection
+    keyboard:  # Options of one protocol go in a section named like it
+      termination_char: "enter"  # Scan termination detection
 ```
 
 ### Key Design Patterns

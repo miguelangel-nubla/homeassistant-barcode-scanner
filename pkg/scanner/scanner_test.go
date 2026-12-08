@@ -14,7 +14,7 @@ func testIdent() config.ScannerIdentification {
 }
 
 func TestNewBarcodeScanner(t *testing.T) {
-	s := NewBarcodeScanner(testIdent(), "keyboard", "enter", "us", testLogger())
+	s := NewBarcodeScanner(testIdent(), NewHIDProcessor("enter", "us", testLogger()), testLogger())
 
 	if s.IsConnected() {
 		t.Error("expected scanner to start disconnected")
@@ -28,7 +28,7 @@ func TestNewBarcodeScanner(t *testing.T) {
 }
 
 func TestBarcodeScanner_SetReconnectDelay(t *testing.T) {
-	s := NewBarcodeScanner(testIdent(), "keyboard", "enter", "us", testLogger())
+	s := NewBarcodeScanner(testIdent(), NewHIDProcessor("enter", "us", testLogger()), testLogger())
 
 	s.SetReconnectDelay(7 * time.Second)
 	if s.getReconnectDelay() != 7*time.Second {
@@ -37,7 +37,7 @@ func TestBarcodeScanner_SetReconnectDelay(t *testing.T) {
 }
 
 func TestBarcodeScanner_ScanCallbackWiring(t *testing.T) {
-	s := NewBarcodeScanner(testIdent(), "keyboard", "enter", "us", testLogger())
+	s := NewBarcodeScanner(testIdent(), NewHIDProcessor("enter", "us", testLogger()), testLogger())
 
 	var scanned []string
 	s.SetOnScanCallback(func(barcode string) {
@@ -55,7 +55,7 @@ func TestBarcodeScanner_ScanCallbackWiring(t *testing.T) {
 }
 
 func TestBarcodeScanner_StopIsIdempotent(t *testing.T) {
-	s := NewBarcodeScanner(testIdent(), "keyboard", "enter", "us", testLogger())
+	s := NewBarcodeScanner(testIdent(), NewHIDProcessor("enter", "us", testLogger()), testLogger())
 
 	if err := s.Start(); err != nil {
 		t.Fatalf("Start() error: %v", err)

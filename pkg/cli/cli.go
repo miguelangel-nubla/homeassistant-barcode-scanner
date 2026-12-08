@@ -224,7 +224,8 @@ func (c *CLI) listDevices() error {
 		if device.Interface > 0 {
 			fmt.Printf("      interface: %d  # Specify which interface to use\n", device.Interface)
 		}
-		fmt.Printf("    termination_char: \"tab\"  # Options: enter, tab, none\n")
+		fmt.Printf("    keyboard:\n")
+		fmt.Printf("      termination_char: \"tab\"  # Options: enter, tab, none\n")
 
 		fmt.Println()
 	}

@@ -117,9 +117,7 @@ func (sm *ScannerManager) startScanner(cfg *config.ScannerConfig) error {
 
 	scanner := NewBarcodeScanner(
 		cfg.Identification,
-		cfg.Protocol,
-		cfg.TerminationChar,
-		cfg.KeyboardLayout,
+		newProtocol(cfg, sm.logger),
 		sm.logger,
 	)
 

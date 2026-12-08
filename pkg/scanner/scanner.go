@@ -35,9 +35,7 @@ type BarcodeScanner struct {
 	writeMutex sync.Mutex
 }
 
-func NewBarcodeScanner(
-	ident config.ScannerIdentification, protocol, terminationChar, keyboardLayout string, logger *logrus.Logger,
-) *BarcodeScanner {
+func NewBarcodeScanner(ident config.ScannerIdentification, protocol Protocol, logger *logrus.Logger) *BarcodeScanner {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	s := &BarcodeScanner{
@@ -48,7 +46,7 @@ func NewBarcodeScanner(
 		cancel:         cancel,
 	}
 
-	s.protocol = newProtocol(protocol, terminationChar, keyboardLayout, logger)
+	s.protocol = protocol
 	s.protocol.SetOnScanCallback(s.emitScan)
 
 	return s

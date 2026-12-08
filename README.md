@@ -49,8 +49,9 @@ scanners:
     identification:
       vendor_id: 0x60e # From --list-devices output
       product_id: 0x16c7 # From --list-devices output
-    keyboard_layout: "us" # Keyboard layout: "us", "es", etc.
-    termination_char: "enter"
+    keyboard:
+      layout: "us" # Keyboard layout: "us", "es", etc.
+      termination_char: "enter"
 
 # Home Assistant integration
 homeassistant:
@@ -102,8 +103,9 @@ scanners:
       vendor_id: 0x60e # Required: USB Vendor ID
       product_id: 0x16c7 # Required: USB Product ID
       serial: "ABC123" # Optional: For multiple identical devices
-    keyboard_layout: "us" # Optional: Keyboard layout ("us", "es", etc.)
-    termination_char: "enter" # "enter", "tab", or "none"
+    keyboard:
+      layout: "us" # Optional: Keyboard layout ("us", "es", etc.)
+      termination_char: "enter" # "enter", "tab", or "none"
 
   checkout_scanner_1:
     name: "Checkout #1"
@@ -111,9 +113,14 @@ scanners:
       vendor_id: 0x60e
       product_id: 0x16c7
       serial: "DEF456" # Required when multiple devices have same VID/PID
-    keyboard_layout: "es" # Spanish keyboard layout example
-    termination_char: "enter"
+    keyboard:
+      layout: "es" # Spanish keyboard layout example
+      termination_char: "enter"
 ```
+
+Options in the scanner itself are the same for every scanner; those of one `protocol` go in a section
+named like it. `keyboard` is the default protocol and the only one with options for now. Before 1.2
+they were `keyboard_layout` and `termination_char` in the scanner itself, which still works.
 
 ### Keyboard Layout Support
 
@@ -122,9 +129,10 @@ The application supports different keyboard layouts for proper character mapping
 ```yaml
 scanners:
   scanner_id:
-    keyboard_layout: "us"    # Default US QWERTY layout
-    # or
-    keyboard_layout: "es"    # Spanish QWERTY layout
+    keyboard:
+      layout: "us"    # Default US QWERTY layout
+      # or
+      layout: "es"    # Spanish QWERTY layout
 ```
 
 **Available layouts:**

@@ -33,9 +33,9 @@ type Protocol interface {
 	SignalReport(signal Signal) []byte
 }
 
-func newProtocol(name, terminationChar, keyboardLayout string, logger *logrus.Logger) Protocol {
-	if name == config.ProtocolSNAPI {
+func newProtocol(cfg *config.ScannerConfig, logger *logrus.Logger) Protocol {
+	if cfg.Protocol == config.ProtocolSNAPI {
 		return NewSNAPIProcessor(logger)
 	}
-	return NewHIDProcessor(terminationChar, keyboardLayout, logger)
+	return NewHIDProcessor(cfg.Keyboard.TerminationChar, cfg.Keyboard.Layout, logger)
 }

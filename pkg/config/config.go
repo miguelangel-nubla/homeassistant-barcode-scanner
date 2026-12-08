@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"slices"
@@ -22,6 +23,13 @@ const (
 	ProtocolKeyboard = "keyboard"
 	ProtocolSNAPI    = "snapi"
 )
+
+// protocols lists the valid protocols and whether their scanners can play
+// feedback.
+var protocols = map[string]struct{ feedback bool }{
+	ProtocolKeyboard: {feedback: false},
+	ProtocolSNAPI:    {feedback: true},
+}
 
 type Config struct {
 	MQTT          MQTTConfig               `yaml:"mqtt"`
@@ -57,17 +65,33 @@ type ScannerIdentification struct {
 	Interface *int   `yaml:"interface,omitempty"`
 }
 
+// ScannerConfig has the options every scanner shares. Those of one protocol
+// go in a section named like it.
 type ScannerConfig struct {
-	ID              string                `yaml:"id"`
-	Name            string                `yaml:"name,omitempty"`
-	Identification  ScannerIdentification `yaml:"identification"`
-	TerminationChar string                `yaml:"termination_char,omitempty"`
-	KeyboardLayout  string                `yaml:"keyboard_layout,omitempty"`
-	// Protocol is how the scanner talks over USB: "keyboard" or "snapi".
+	ID             string                `yaml:"id"`
+	Name           string                `yaml:"name,omitempty"`
+	Identification ScannerIdentification `yaml:"identification"`
+	// Protocol is how the scanner talks over USB, see protocols.
 	Protocol string `yaml:"protocol,omitempty"`
-	// FeedbackTimeout turns on beeps for the result of each scan (snapi only):
-	// how long to wait for Home Assistant before the offline sound.
+	// FeedbackTimeout turns on sounds for the result of each scan: how long to
+	// wait for Home Assistant before the offline one.
 	FeedbackTimeout time.Duration `yaml:"feedback_timeout,omitempty"`
+
+	Keyboard *KeyboardConfig `yaml:"keyboard,omitempty"`
+
+	Old *OldKeyboardConfig `yaml:",inline"`
+}
+
+// KeyboardConfig has the options of the keyboard protocol.
+type KeyboardConfig struct {
+	Layout          string `yaml:"layout,omitempty"`
+	TerminationChar string `yaml:"termination_char,omitempty"`
+}
+
+// OldKeyboardConfig is where the keyboard options were before 1.2. Still read.
+type OldKeyboardConfig struct {
+	Layout          string `yaml:"keyboard_layout,omitempty"`
+	TerminationChar string `yaml:"termination_char,omitempty"`
 }
 
 type HomeAssistantConfig struct {
@@ -147,19 +171,29 @@ func (c *Config) setLoggingDefaults() {
 func (c *Config) normalizeScanners() {
 	for id, scanner := range c.Scanners {
 		scanner.ID = id
-		scanner.TerminationChar = strings.ToLower(scanner.TerminationChar)
-		scanner.KeyboardLayout = strings.ToLower(scanner.KeyboardLayout)
-		if scanner.KeyboardLayout == "" {
-			scanner.KeyboardLayout = DefaultKeyboardLayout
-		}
 		scanner.Protocol = strings.ToLower(scanner.Protocol)
 		if scanner.Protocol == "" {
 			scanner.Protocol = ProtocolKeyboard
 		}
-		if scanner.Protocol == ProtocolSNAPI && scanner.TerminationChar == "" {
-			scanner.TerminationChar = "none" // SNAPI marks the end of a scan itself
+		if scanner.Protocol == ProtocolKeyboard {
+			scanner.normalizeKeyboard()
 		}
 		c.Scanners[id] = scanner
+	}
+}
+
+func (s *ScannerConfig) normalizeKeyboard() {
+	if s.Keyboard == nil {
+		s.Keyboard = &KeyboardConfig{}
+		if s.Old != nil {
+			*s.Keyboard = KeyboardConfig(*s.Old)
+			s.Old = nil
+		}
+	}
+	s.Keyboard.TerminationChar = strings.ToLower(s.Keyboard.TerminationChar)
+	s.Keyboard.Layout = strings.ToLower(s.Keyboard.Layout)
+	if s.Keyboard.Layout == "" {
+		s.Keyboard.Layout = DefaultKeyboardLayout
 	}
 }
 
@@ -210,19 +244,11 @@ func (c *Config) validateScanners() error {
 		return fmt.Errorf("at least one scanner must be configured")
 	}
 
-	validTermChars := []string{"enter", "tab", "none"}
-
 	for id, scanner := range c.Scanners {
 		if err := c.validateScannerIdentification(id, &scanner); err != nil {
 			return err
 		}
-		if err := c.validateTerminationChar(id, &scanner, validTermChars); err != nil {
-			return err
-		}
 		if err := c.validateProtocol(id, &scanner); err != nil {
-			return err
-		}
-		if err := c.validateKeyboardLayout(id, &scanner); err != nil {
 			return err
 		}
 	}
@@ -239,41 +265,48 @@ func (c *Config) validateScannerIdentification(id string, scanner *ScannerConfig
 	return nil
 }
 
-func (c *Config) validateTerminationChar(id string, scanner *ScannerConfig, validChars []string) error {
-	termChar := strings.ToLower(scanner.TerminationChar)
-	if !slices.Contains(validChars, termChar) {
-		return fmt.Errorf("scanners[%s].termination_char '%s' must be one of: %s",
-			id, scanner.TerminationChar, strings.Join(validChars, ", "))
-	}
-	return nil
-}
-
 func (c *Config) validateProtocol(id string, scanner *ScannerConfig) error {
-	if scanner.Protocol != ProtocolKeyboard && scanner.Protocol != ProtocolSNAPI {
-		return fmt.Errorf("scanners[%s].protocol '%s' must be one of: %s, %s",
-			id, scanner.Protocol, ProtocolKeyboard, ProtocolSNAPI)
+	protocol, known := protocols[scanner.Protocol]
+	if !known {
+		return fmt.Errorf("scanners[%s].protocol '%s' must be one of: %s",
+			id, scanner.Protocol, strings.Join(slices.Sorted(maps.Keys(protocols)), ", "))
 	}
 	if scanner.FeedbackTimeout < 0 {
 		return fmt.Errorf("scanners[%s].feedback_timeout must not be negative", id)
 	}
-	if scanner.FeedbackTimeout > 0 && scanner.Protocol != ProtocolSNAPI {
-		return fmt.Errorf("scanners[%s].feedback_timeout needs protocol '%s'", id, ProtocolSNAPI)
+	if scanner.FeedbackTimeout > 0 && !protocol.feedback {
+		return fmt.Errorf("scanners[%s].feedback_timeout: protocol '%s' has no feedback", id, scanner.Protocol)
+	}
+
+	// Left over only when there was no place for them.
+	if scanner.Old != nil {
+		return fmt.Errorf("scanners[%s]: keyboard_layout and termination_char go in the keyboard section "+
+			"(as layout and termination_char), with protocol '%s'", id, ProtocolKeyboard)
+	}
+	if scanner.Protocol == ProtocolKeyboard {
+		return scanner.Keyboard.validate(id)
+	}
+	if scanner.Keyboard != nil {
+		return fmt.Errorf("scanners[%s].keyboard is only for protocol '%s'", id, ProtocolKeyboard)
 	}
 	return nil
 }
 
-func (c *Config) validateKeyboardLayout(id string, scanner *ScannerConfig) error {
+func (k *KeyboardConfig) validate(id string) error {
+	validTermChars := []string{"enter", "tab", "none"}
+	if !slices.Contains(validTermChars, k.TerminationChar) {
+		return fmt.Errorf("scanners[%s].keyboard.termination_char '%s' must be one of: %s",
+			id, k.TerminationChar, strings.Join(validTermChars, ", "))
+	}
+
 	availableLayouts, err := layouts.GetAvailableLayouts()
 	if err != nil {
 		return fmt.Errorf("failed to scan available keyboard layouts: %w", err)
 	}
-
-	layoutName := strings.ToLower(scanner.KeyboardLayout)
-	if !slices.Contains(availableLayouts, layoutName) {
-		return fmt.Errorf("scanners[%s].keyboard_layout '%s' is not available. Available layouts: %s",
-			id, scanner.KeyboardLayout, strings.Join(availableLayouts, ", "))
+	if !slices.Contains(availableLayouts, k.Layout) {
+		return fmt.Errorf("scanners[%s].keyboard.layout '%s' is not available. Available layouts: %s",
+			id, k.Layout, strings.Join(availableLayouts, ", "))
 	}
-
 	return nil
 }
 

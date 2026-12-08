@@ -9,11 +9,10 @@ import (
 
 func testScannerConfig(id string) config.ScannerConfig {
 	return config.ScannerConfig{
-		ID:              id,
-		Name:            "Test Scanner",
-		Identification:  testIdent(),
-		KeyboardLayout:  "us",
-		TerminationChar: "enter",
+		ID:             id,
+		Name:           "Test Scanner",
+		Identification: testIdent(),
+		Keyboard:       &config.KeyboardConfig{Layout: "us", TerminationChar: "enter"},
 	}
 }
 

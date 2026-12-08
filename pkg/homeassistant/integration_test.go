@@ -140,10 +140,9 @@ func newTestIntegration(t *testing.T) (*Integration, *fakePublisher) {
 	integration := NewIntegration(publisher, testHAConfig(), "1.2.3", testLogger())
 
 	scannerCfg := &config.ScannerConfig{
-		ID:              "front_desk",
-		Name:            "Front Desk",
-		KeyboardLayout:  "us",
-		TerminationChar: "enter",
+		ID:       "front_desk",
+		Name:     "Front Desk",
+		Keyboard: &config.KeyboardConfig{Layout: "us", TerminationChar: "enter"},
 	}
 	integration.AddScanner("front_desk", "Front Desk", scannerCfg)
 	integration.SetScannerDeviceInfo("front_desk", testDeviceInfo())
@@ -315,9 +314,8 @@ func TestConcurrentCallbacks(t *testing.T) {
 	for i := range scannerCount {
 		id := fmt.Sprintf("scanner_%d", i)
 		integration.AddScanner(id, id, &config.ScannerConfig{
-			ID:              id,
-			KeyboardLayout:  "us",
-			TerminationChar: "enter",
+			ID:       id,
+			Keyboard: &config.KeyboardConfig{Layout: "us", TerminationChar: "enter"},
 		})
 	}
 

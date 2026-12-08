@@ -98,9 +98,9 @@ func TestLoadConfig_KeyboardLayoutDefaultIsPersisted(t *testing.T) {
 	cfg := mustLoadConfig(t, minimalScannerYAML)
 
 	scanner := cfg.Scanners["test_scanner"]
-	if scanner.KeyboardLayout != DefaultKeyboardLayout {
+	if scanner.Keyboard.Layout != DefaultKeyboardLayout {
 		t.Errorf("expected default keyboard layout %q persisted in config map, got %q",
-			DefaultKeyboardLayout, scanner.KeyboardLayout)
+			DefaultKeyboardLayout, scanner.Keyboard.Layout)
 	}
 }
 
@@ -116,11 +116,11 @@ scanners:
 `)
 
 	scanner := cfg.Scanners["test_scanner"]
-	if scanner.TerminationChar != "enter" {
-		t.Errorf("expected termination char normalized to 'enter', got %q", scanner.TerminationChar)
+	if scanner.Keyboard.TerminationChar != "enter" {
+		t.Errorf("expected termination char normalized to 'enter', got %q", scanner.Keyboard.TerminationChar)
 	}
-	if scanner.KeyboardLayout != "es" {
-		t.Errorf("expected keyboard layout normalized to 'es', got %q", scanner.KeyboardLayout)
+	if scanner.Keyboard.Layout != "es" {
+		t.Errorf("expected keyboard layout normalized to 'es', got %q", scanner.Keyboard.Layout)
 	}
 }
 
@@ -135,7 +135,7 @@ scanners:
     keyboard_layout: "klingon"
 `)
 
-	if err == nil || !strings.Contains(err.Error(), "keyboard_layout") {
+	if err == nil || !strings.Contains(err.Error(), "keyboard.layout") {
 		t.Errorf("expected keyboard layout validation error, got: %v", err)
 	}
 }
@@ -202,13 +202,10 @@ func TestValidateTerminationChar(t *testing.T) {
 		{"Empty string", "", true},
 	}
 
-	config := &Config{}
-	validChars := []string{"enter", "tab", "none"}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			scanner := &ScannerConfig{TerminationChar: tt.termChar}
-			err := config.validateTerminationChar("test", scanner, validChars)
+			keyboard := &KeyboardConfig{Layout: "us", TerminationChar: tt.termChar}
+			err := keyboard.validate("test")
 
 			if tt.expectError && err == nil {
 				t.Errorf("expected error for termination char %q", tt.termChar)
@@ -286,5 +283,45 @@ logging:
 
 	if err == nil || !strings.Contains(err.Error(), "logging.level") {
 		t.Errorf("expected logging level validation error, got: %v", err)
+	}
+}
+
+func TestLoadConfig_ProtocolOptions(t *testing.T) {
+	const head = "scanners:\n  gun:\n    identification: {vendor_id: 1, product_id: 2}\n"
+	tests := []struct {
+		name    string
+		options string
+		wantErr string
+	}{
+		{"keyboard section", "    keyboard: {layout: es, termination_char: tab}\n", ""},
+		{"old keyboard options", "    keyboard_layout: es\n    termination_char: tab\n", ""},
+		{"snapi with feedback", "    protocol: snapi\n    feedback_timeout: 6s\n", ""},
+		{"old and new together", "    keyboard: {termination_char: tab}\n    keyboard_layout: es\n", "keyboard section"},
+		{"keyboard section with snapi", "    protocol: snapi\n    keyboard: {layout: es}\n", "keyboard is only for"},
+		{"old keyboard options with snapi", "    protocol: snapi\n    termination_char: tab\n", "keyboard section"},
+		{"feedback on a keyboard", "    feedback_timeout: 6s\n    keyboard: {termination_char: tab}\n", "no feedback"},
+		{"unknown protocol", "    protocol: telepathy\n", "must be one of: keyboard, snapi"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(head+tt.options), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadConfig(path)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("expected error with %q, got %v", tt.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if keyboard := cfg.Scanners["gun"].Keyboard; keyboard != nil && *keyboard != (KeyboardConfig{"es", "tab"}) {
+				t.Errorf("unexpected keyboard options %+v", *keyboard)
+			}
+		})
 	}
 }
