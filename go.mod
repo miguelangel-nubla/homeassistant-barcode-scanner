@@ -7,7 +7,7 @@ require (
 	github.com/karalabe/hid v1.0.0
 	github.com/libp2p/zeroconf/v2 v2.2.0
 	github.com/sirupsen/logrus v1.10.2
-	github.com/urfave/cli/v3 v3.14.0
+	github.com/urfave/cli/v3 v3.15.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 )
