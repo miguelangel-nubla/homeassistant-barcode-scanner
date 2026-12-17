@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/libp2p/zeroconf/v2"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 
@@ -97,7 +96,7 @@ type Server struct {
 	logger *logrus.Logger
 
 	listener net.Listener
-	mdns     *zeroconf.Server
+	mdns     announcer
 
 	mu       sync.Mutex
 	devices  []Device
@@ -157,14 +156,14 @@ func (s *Server) Start() error {
 	s.logger.Infof("Waiting for Home Assistant on port %d as ESPHome device %q", s.config.Port, s.config.Name)
 
 	if s.config.MDNS {
-		s.mdns, err = zeroconf.Register(s.config.Name, "_esphomelib._tcp", "local.", s.config.Port, []string{
+		s.mdns, err = announce(s.config.Name, s.config.Port, []string{
 			"friendly_name=" + s.config.FriendlyName,
 			"version=" + ProtocolVersion,
 			"mac=" + s.mac,
 			"api_encryption=" + noiseProtocol,
 			"project_name=" + projectName,
 			"project_version=" + s.config.Version,
-		}, nil)
+		}, s.logger)
 		if err != nil {
 			s.logger.WithError(err).Warn("Not announced by mDNS: add the device to Home Assistant by address")
 		}

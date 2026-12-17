@@ -38,6 +38,11 @@ Then `sudo udevadm control --reload-rules && sudo udevadm trigger`.
   image up to date and the machine on a network you trust.
 - **`network_mode: host`** lets Home Assistant find the bridge by mDNS. Without it publish port 6056,
   set `esphome.mdns: false` and add the device to Home Assistant by address.
+- **If the host runs avahi**, also mount its D-Bus socket
+  (`/run/dbus/system_bus_socket:/run/dbus/system_bus_socket:ro`): the bridge then announces itself
+  through avahi. Otherwise it answers mDNS itself under the host's name, beside avahi, and avahi
+  takes any difference between their addresses for a host name conflict and renames the host
+  (`<host>-2.local`).
 
 ## From source
 

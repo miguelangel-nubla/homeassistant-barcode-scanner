@@ -15,7 +15,9 @@ esphome:
   port: 6056
 
   # Announce this program by mDNS for Home Assistant to find it. Without it
-  # (or in Docker without host networking) add the device by address.
+  # (or in Docker without host networking) add the device by address. Where
+  # avahi runs, the service is registered with it; otherwise the program
+  # answers mDNS for it itself.
   mdns: true
 
 # Configure multiple barcode scanners

@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/flynn/noise v1.1.0
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/karalabe/hid v1.0.0
 	github.com/libp2p/zeroconf/v2 v2.2.0
 	github.com/sirupsen/logrus v1.10.2

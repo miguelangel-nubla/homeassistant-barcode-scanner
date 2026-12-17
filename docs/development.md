@@ -24,7 +24,7 @@ A push to `main` releases: commits follow [Conventional Commits](https://www.con
 | `pkg/config` | The YAML configuration and its validation |
 | `pkg/scanner` | USB HID: finding scanners, reconnecting, one `Protocol` per kind of scanner (`keyboard`, `snapi`) |
 | `pkg/layouts` | Keyboard layouts, embedded in the binary |
-| `pkg/esphome` | The device side of the ESPHome native API: Noise handshake, framing, the few messages used, mDNS |
+| `pkg/esphome` | The device side of the ESPHome native API: Noise handshake, framing, the few messages used, mDNS (through avahi over D-Bus where it runs, else its own responder) |
 | `pkg/homeassistant` | What a scanner is in Home Assistant: a sub-device, a connected sensor, a feedback action, scan events |
 
 A scan goes: `scanner` reads it from USB, `app.EventHandlers` gives it a scan ID and starts waiting for
